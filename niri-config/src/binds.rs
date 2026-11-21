@@ -359,6 +359,8 @@ pub enum Action {
     /// on, size, sway, blur, bounce, shadow, shadow distance, shadow softness
     SetCursorFx(bool, f64, f64, f64, f64, f64, f64, f64),
     #[knuffel(skip)]
+    CursorKick(f64),
+    #[knuffel(skip)]
     /// allowed, zoom, smooth, blur
     SetCursorCamera(bool, f64, f64, f64),
     #[knuffel(skip)]
@@ -769,6 +771,7 @@ impl From<niri_ipc::Action> for Action {
                 shadow_dist,
                 shadow_soft,
             } => Self::SetCursorFx(on, size, sway, blur, bounce, shadow, shadow_dist, shadow_soft),
+            niri_ipc::Action::CursorKick { strength } => Self::CursorKick(strength),
             niri_ipc::Action::SetCursorCamera {
                 allowed,
                 zoom,

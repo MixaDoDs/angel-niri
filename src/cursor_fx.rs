@@ -51,15 +51,32 @@ const SHADOW_ALPHA: f64 = 0.50;
 const LIFT_SPEED: f64 = 1800.;
 /// How much bigger the arrow looks when lifted.
 const LIFT_GROW: f64 = 0.06;
+/// The smear (off unless asked, `blur` > 0): copies of the arrow back along BLUR_SHUTTER × the
+/// path of the last frame, at most BLUR_MAX_COPIES.
+const BLUR_SHUTTER: f64 = 0.9;
+pub const BLUR_MAX_COPIES: usize = 7;
+/// A soft shadow (off unless asked, `shadow_soft` > 0): its edges blurred by SHADOW_SOFT × the
+/// arrow's height × softness.
+const SHADOW_SOFT: f64 = 0.045;
+/// A beat (CursorKick): the pointer grows this much from its tip at strength 1 and its shadow
+/// drops this much further away, rising fast and easing back over KICK_MS.
+const KICK_GROW: f64 = 0.22;
+const KICK_DROP: f64 = 0.9;
+const KICK_MS: f64 = 220.;
+const KICK_RISE: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
     pub on: bool,
     pub size: f64,
     pub sway: f64,
+    /// smear when fast, 0 (off) to 3
+    pub blur: f64,
     pub bounce: f64,
     pub shadow: f64,
     pub shadow_dist: f64,
+    /// shadow edges, 0 (a hard pixel silhouette) to 4
+    pub shadow_soft: f64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -100,6 +117,11 @@ struct State {
     fx: Option<Fx>,
     /// the last client cursor picture seen (its key), so a change of it pops like a shape change
     surface_key: Option<u64>,
+    /// path of the last frame (for the smear)
+    streak: (f64, f64),
+    /// the last beat (CursorKick): when and how hard
+    kick_at: Option<Duration>,
+    kick_amp: f64,
 }
 
 /// What to draw this frame.
@@ -111,6 +133,10 @@ pub struct Fx {
     /// shadow offset (whole art pixels: × `size` for logical) and alpha
     pub shadow: (f64, f64, f32),
     pub shadow_on: bool,
+    /// how soft the shadow's edges are (0 = hard)
+    pub soft: f64,
+    /// the smear: logical offset back along the path (0, 0 = none)
+    pub streak: (f64, f64),
     /// rings: global position and progress 0..1
     pub ripples: Vec<(Point<f64, Logical>, f64)>,
 }
@@ -121,9 +147,11 @@ thread_local! {
             on: false,
             size: 1.,
             sway: 1.,
+            blur: 0.,
             bounce: 1.,
             shadow: 1.,
             shadow_dist: 1.,
+            shadow_soft: 0.,
         },
         last: None,
         pos: Point::from((0., 0.)),
@@ -137,6 +165,9 @@ thread_local! {
         ripples: vec![],
         fx: None,
         surface_key: None,
+        streak: (0., 0.),
+        kick_at: None,
+        kick_amp: 0.,
     });
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
 }
@@ -144,12 +175,15 @@ thread_local! {
 pub fn set(params: Params) {
     let p = Params {
         on: params.on,
-        // whole sizes only: at 1.5× a pixel arrow gets pixels of uneven width
-        size: finite(params.size, 1.).round().clamp(1., 4.),
+        // quarters: the shell asks whole sizes unless told otherwise (at 1.5× a pixel arrow
+        // gets pixels of uneven width)
+        size: (finite(params.size, 1.) * 4.).round().clamp(4., 16.) / 4.,
         sway: finite(params.sway, 1.).clamp(0., 3.),
+        blur: finite(params.blur, 0.).clamp(0., 3.),
         bounce: finite(params.bounce, 1.).clamp(0., 3.),
         shadow: finite(params.shadow, 1.).clamp(0., 3.),
         shadow_dist: finite(params.shadow_dist, 1.).clamp(0., 3.),
+        shadow_soft: finite(params.shadow_soft, 0.).clamp(0., 4.),
     };
     STATE.with_borrow_mut(|s| {
         s.params = p;
@@ -170,6 +204,41 @@ fn finite(x: f64, or: f64) -> f64 {
 
 pub fn is_on() -> bool {
     STATE.with_borrow(|s| s.params.on)
+}
+
+/// A beat of the music: the pointer hops (grows from its tip, its shadow drops away). A kick
+/// over one still going starts from where that one is, never lower. Strength 0 to 3; 0 is a
+/// probe. Returns whether it moves.
+pub fn kick(strength: f64, now: Duration) -> bool {
+    let strength = finite(strength, 0.).clamp(0., 3.);
+    STATE.with_borrow_mut(|s| {
+        if !s.params.on || strength <= 0. {
+            return false;
+        }
+        let amp = strength.max(kick_level(s, now));
+        s.kick_at = Some(now);
+        s.kick_amp = amp;
+        true
+    })
+}
+
+/// How far up the current hop is, 0 when none (in units of strength).
+fn kick_level(s: &State, now: Duration) -> f64 {
+    let Some(dt) = s.kick_at.and_then(|at| now.checked_sub(at)) else {
+        return 0.;
+    };
+    let t = dt.as_secs_f64() * 1000. / KICK_MS;
+    if t >= 1. {
+        return 0.;
+    }
+    let k = if t < KICK_RISE {
+        let x = t / KICK_RISE;
+        1. - (1. - x) * (1. - x)
+    } else {
+        let x = (t - KICK_RISE) / (1. - KICK_RISE);
+        (1. - x) * (1. - x)
+    };
+    s.kick_amp * k
 }
 
 /// A mouse button went down or up.
@@ -215,13 +284,16 @@ pub fn update(
             // a jump (warp, other output) is not motion
             if dx.hypot(dy) > 400. {
                 s.vel = (0., 0.);
+                s.streak = (0., 0.);
             } else {
                 let raw = (dx / dt, dy / dt);
                 let a = 1. - (-dt / 0.03).exp();
                 s.vel = (s.vel.0 + (raw.0 - s.vel.0) * a, s.vel.1 + (raw.1 - s.vel.1) * a);
+                s.streak = (dx, dy);
             }
         } else {
             s.vel = (0., 0.);
+            s.streak = (0., 0.);
         }
         s.pos = pos;
         s.last = Some(now);
@@ -266,14 +338,21 @@ pub fn update(
             .map_or(0., |t| (t * PI).sin() * DIP * p.bounce.min(2.));
         let pop = progress(s.pop_at, POP_MS).map_or(0., |t| (t * PI).sin() * POP);
         let lift = s.lift.x.clamp(0., 1.);
+        let hop = kick_level(s, now);
 
-        let scale = ((1. - dip) * (1. + pop) * (1. + LIFT_GROW * lift)).max(0.6);
+        let scale = ((1. - dip) * (1. + pop) * (1. + LIFT_GROW * lift) * (1. + KICK_GROW * hop))
+            .max(0.6);
 
         let pressed = (dip / DIP.max(1e-6)).clamp(0., 1.);
         let dist = ((SHADOW_REST_PX + (SHADOW_LIFT_PX - SHADOW_REST_PX) * lift)
             * (1. - pressed)
+            * (1. + KICK_DROP * hop)
             * p.shadow_dist)
             .round();
+        let streak = (
+            s.streak.0 * BLUR_SHUTTER * p.blur,
+            s.streak.1 * BLUR_SHUTTER * p.blur,
+        );
         let sa = (SHADOW_ALPHA * (1. - 0.12 * lift + 0.10 * pressed) * p.shadow).min(0.9);
 
         let fx = Fx {
@@ -282,6 +361,8 @@ pub fn update(
             scale,
             shadow: (dist, dist, sa as f32),
             shadow_on: p.shadow > 0.,
+            soft: p.shadow_soft,
+            streak,
             ripples: s
                 .ripples
                 .iter()
@@ -312,6 +393,8 @@ pub fn animating(now: Duration) -> bool {
             || s.pending_click
             || busy(s.press_at, BOUNCE_MS)
             || busy(s.pop_at, POP_MS)
+            || busy(s.kick_at, KICK_MS)
+            || s.params.blur > 0. && s.streak.0.hypot(s.streak.1) > 0.3
     })
 }
 
@@ -322,15 +405,17 @@ pub struct Frame {
     pub buf: MemoryRenderBuffer,
     /// the tip inside `buf`, logical
     pub hot: Point<f64, Logical>,
-    /// the arrow's silhouette in dark grey, same size and tip as `buf`
+    /// the arrow's silhouette in dark grey (blurred when soft: a margin around `buf`)
     pub shadow: MemoryRenderBuffer,
+    /// the tip inside `shadow`, logical
+    pub shadow_hot: Point<f64, Logical>,
     /// arrow height, logical (for the ring and shadow distances)
     pub height: f64,
 }
 
 #[derive(Default)]
 struct Cache {
-    frames: HashMap<(usize, CursorIcon, i32, usize, i32, i32), Frame>,
+    frames: HashMap<(usize, CursorIcon, i32, usize, i32, i32, i32), Frame>,
     rings: HashMap<(i32, i32, u32), (MemoryRenderBuffer, f64)>,
 }
 
@@ -346,6 +431,7 @@ pub fn frame(icon: CursorIcon, scale: i32, cursor: &XCursor, idx: usize, fx: &Fx
     // steps: half a degree, 1/64 of size
     let a_step = (fx.angle_deg * 2.).round() as i32;
     let k_step = (fx.scale * fx.size * 64.).round().max(16.) as i32;
+    let soft_step = (fx.soft * 20.).round() as i32;
     let key = (
         cursor as *const XCursor as usize,
         icon,
@@ -353,6 +439,7 @@ pub fn frame(icon: CursorIcon, scale: i32, cursor: &XCursor, idx: usize, fx: &Fx
         idx,
         a_step,
         k_step,
+        soft_step,
     );
     CACHE.with_borrow_mut(|c| {
         if c.frames.len() > 900 {
@@ -369,6 +456,7 @@ pub fn frame(icon: CursorIcon, scale: i32, cursor: &XCursor, idx: usize, fx: &Fx
                     (f64::from(img.xhot), f64::from(img.yhot)),
                     f64::from(a_step) / 2.,
                     f64::from(k_step) / 64.,
+                    f64::from(soft_step) / 20.,
                     scale,
                 )
             })
@@ -467,6 +555,7 @@ pub fn surface_shape(now: Duration, key: u64) {
 pub fn frame_raw(raw: &RawCursor, hot: Point<i32, Logical>, fx: &Fx) -> Frame {
     let a_step = (fx.angle_deg * 2.).round() as i32;
     let k_step = (fx.scale * fx.size * 64.).round().max(16.) as i32;
+    let soft_step = (fx.soft * 20.).round() as i32;
     // the high bit keeps client pictures apart from the theme's (keyed by address)
     let key = (
         (raw.key as usize) | (1 << (usize::BITS - 1)),
@@ -475,6 +564,7 @@ pub fn frame_raw(raw: &RawCursor, hot: Point<i32, Logical>, fx: &Fx) -> Frame {
         0,
         a_step,
         k_step,
+        soft_step,
     );
     CACHE.with_borrow_mut(|c| {
         if c.frames.len() > 900 {
@@ -491,6 +581,7 @@ pub fn frame_raw(raw: &RawCursor, hot: Point<i32, Logical>, fx: &Fx) -> Frame {
                     (f64::from(hot.x) * s, f64::from(hot.y) * s),
                     f64::from(a_step) / 2.,
                     f64::from(k_step) / 64.,
+                    f64::from(soft_step) / 20.,
                     raw.scale,
                 )
             })
@@ -506,6 +597,7 @@ fn build_frame(
     hot: (f64, f64),
     angle_deg: f64,
     k: f64,
+    soft: f64,
     scale: i32,
 ) -> Frame {
     let a = angle_deg.to_radians();
@@ -559,13 +651,32 @@ fn build_frame(
         }
     }
 
-    // the shadow: the same silhouette, neutral dark grey (premultiplied B G R A)
+    // the shadow: the same silhouette, neutral dark grey (premultiplied B G R A); soft when
+    // asked: its alpha blurred (three box passes ≈ gaussian) over a margin of `pad`
     let height_px = h as f64 * k;
-    let mut spx = vec![0u8; nw * nh * 4];
-    for i in 0..nw * nh {
-        let a = px[i * 4 + 3];
-        spx[i * 4..i * 4 + 3].fill((u32::from(a) * 4 / 255) as u8);
-        spx[i * 4 + 3] = a;
+    let sigma = height_px * SHADOW_SOFT * soft;
+    let pad = if soft > 0. { (sigma.max(1.) * 3.).ceil() as usize + 1 } else { 0 };
+    let (sw, sh) = (nw + pad * 2, nh + pad * 2);
+    let mut alpha = vec![0f32; sw * sh];
+    for y in 0..nh {
+        for x in 0..nw {
+            alpha[(y + pad) * sw + x + pad] = f32::from(px[(y * nw + x) * 4 + 3]) / 255.;
+        }
+    }
+    if soft > 0. {
+        let bw = (4. * sigma.max(1.).powi(2) + 1.).sqrt();
+        let r = (((bw - 1.) / 2.).round() as usize).max(1);
+        let mut tmp = vec![0f32; sw * sh];
+        for _ in 0..3 {
+            box_blur(&alpha, &mut tmp, sw, sh, r, true);
+            box_blur(&tmp, &mut alpha, sw, sh, r, false);
+        }
+    }
+    let mut spx = vec![0u8; sw * sh * 4];
+    for (i, a) in alpha.iter().enumerate() {
+        let a = (a.clamp(0., 1.) * 255.).round() as u32;
+        spx[i * 4..i * 4 + 3].fill((a * 4 / 255) as u8);
+        spx[i * 4 + 3] = a as u8;
     }
 
     let s = f64::from(scale);
@@ -580,7 +691,7 @@ fn build_frame(
     let shadow = MemoryRenderBuffer::from_slice(
         &spx,
         Fourcc::Argb8888,
-        (nw as i32, nh as i32),
+        (sw as i32, sh as i32),
         scale,
         Transform::Normal,
         None,
@@ -589,7 +700,29 @@ fn build_frame(
         buf,
         hot: Point::from((ox as f64 / s, oy as f64 / s)),
         shadow,
+        shadow_hot: Point::from(((ox + pad as i64) as f64 / s, (oy + pad as i64) as f64 / s)),
         height: height_px / s,
+    }
+}
+
+fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizontal: bool) {
+    let norm = 1. / (2 * r + 1) as f32;
+    let (lines, len) = if horizontal { (h, w) } else { (w, h) };
+    let at = |line: usize, i: usize| if horizontal { line * w + i } else { i * w + line };
+    for line in 0..lines {
+        let mut sum = 0f32;
+        for i in 0..=r.min(len - 1) {
+            sum += src[at(line, i)];
+        }
+        for i in 0..len {
+            dst[at(line, i)] = sum * norm;
+            if i + r + 1 < len {
+                sum += src[at(line, i + r + 1)];
+            }
+            if i >= r {
+                sum -= src[at(line, i - r)];
+            }
+        }
     }
 }
 
@@ -677,9 +810,11 @@ mod tests {
             on: true,
             size: 1.,
             sway: 1.,
+            blur: 0.,
             bounce: 1.,
             shadow: 1.,
             shadow_dist: 1.,
+            shadow_soft: 0.,
         });
         let t = Duration::from_secs(100);
         let at = Point::from((10., 10.));
@@ -694,27 +829,31 @@ mod tests {
             on: false,
             size: 1.,
             sway: 1.,
+            blur: 0.,
             bounce: 1.,
             shadow: 1.,
             shadow_dist: 1.,
+            shadow_soft: 0.,
         });
     }
 
     #[test]
-    fn shadow_one_art_pixel_away_none_on_a_click_and_whole_sizes() {
+    fn shadow_one_art_pixel_away_none_on_a_click_and_quarter_sizes() {
         let params = |on| Params {
             on,
-            size: 1.5,
+            size: 1.4,
             sway: 1.,
+            blur: 0.,
             bounce: 1.,
             shadow: 1.,
             shadow_dist: 1.,
+            shadow_soft: 0.,
         };
         set(params(true));
         let t = Duration::from_secs(200);
         let at = Point::from((50., 50.));
         let rest = update(t, at, None, true).unwrap();
-        assert_eq!(rest.size, 2., "1.5 is drawn at a whole size");
+        assert_eq!(rest.size, 1.5, "1.4 is drawn at the nearest quarter");
         assert_eq!((rest.shadow.0, rest.shadow.1), (1., 1.));
         button(true, t + Duration::from_millis(10));
         // the deepest point of the dip, half way through it
@@ -729,8 +868,41 @@ mod tests {
     fn turned_frame_keeps_the_tip() {
         // 4×4 opaque square, tip at the corner, scaled 2×, not turned
         let src = vec![255u8; 4 * 4 * 4];
-        let f = build_frame(&src, 4, 4, (0., 0.), 0., 2., 1);
+        let f = build_frame(&src, 4, 4, (0., 0.), 0., 2., 0., 1);
         assert_eq!(f.hot, Point::from((1., 1.)));
+        assert_eq!(f.shadow_hot, f.hot, "a hard shadow is the arrow's own size");
+        let soft = build_frame(&src, 4, 4, (0., 0.), 0., 2., 2., 1);
+        assert!(soft.shadow_hot.x > soft.hot.x, "a soft shadow has a margin for its blur");
+    }
+
+    #[test]
+    fn a_kick_hops_and_the_smear_follows_the_path_only_when_asked() {
+        let params = |on, blur| Params {
+            on,
+            size: 1.,
+            sway: 0.,
+            blur,
+            bounce: 0.,
+            shadow: 1.,
+            shadow_dist: 1.,
+            shadow_soft: 0.,
+        };
+        set(params(true, 0.));
+        let t = Duration::from_secs(300);
+        let at = Point::from((100., 100.));
+        let rest = update(t, at, None, true).unwrap();
+        assert!(!kick(0., t), "strength 0 is a probe");
+        assert!(kick(1., t));
+        let top = update(t + Duration::from_millis(KICK_MS as u64 / 4), at, None, true).unwrap();
+        assert!(top.scale > rest.scale, "the hop grows the pointer");
+        let away = at + Point::from((30., 0.));
+        let moved = update(t + Duration::from_millis(400), away, None, true).unwrap();
+        assert_eq!(moved.streak, (0., 0.), "no smear unless asked");
+        set(params(true, 1.));
+        update(t + Duration::from_millis(500), at, None, true);
+        let fast = update(t + Duration::from_millis(516), away, None, true).unwrap();
+        assert!(fast.streak.0 > 20., "the smear goes back along the last path");
+        set(params(false, 0.));
     }
 
     #[test]
@@ -749,6 +921,8 @@ mod tests {
             scale: 1.,
             shadow: (0., 0., 0.),
             shadow_on: false,
+            soft: 0.,
+            streak: (0., 0.),
             ripples: vec![],
         };
         let f = frame_raw(&raw, Point::from((2, 3)), &fx);

@@ -4282,6 +4282,29 @@ impl Niri {
             }
         }
 
+        // the smear (asked for, off by default): a few fading copies back along the last path,
+        // under the arrow
+        fn smear<R: NiriRenderer, F: FnMut(PointerRenderElements<R>) + ?Sized>(
+            renderer: &mut R,
+            push: &mut F,
+            pointer_pos: Point<f64, Logical>,
+            output_scale: Scale<f64>,
+            f: &crate::cursor_fx::Frame,
+            lfx: &crate::cursor_fx::Fx,
+        ) {
+            let (sx, sy) = lfx.streak;
+            let len = sx.hypot(sy);
+            if len > 3. {
+                let n = ((len / 4.).ceil() as usize).clamp(2, crate::cursor_fx::BLUR_MAX_COPIES);
+                for i in 1..=n {
+                    let t = i as f64 / n as f64;
+                    let a = (0.42 * (1. - t) + 0.06) as f32;
+                    let at = pointer_pos - Point::from((sx * t, sy * t)) - f.hot;
+                    put(renderer, push, at, output_scale, &f.buf, a, Kind::Unspecified);
+                }
+            }
+        }
+
         match render_cursor {
             RenderCursor::Hidden => (),
             RenderCursor::Surface { surface, hotspot } => {
@@ -4296,6 +4319,7 @@ impl Niri {
                     crate::cursor_fx::surface_shape(self.clock.now(), raw.key);
                     let f = crate::cursor_fx::frame_raw(&raw, hotspot, lfx);
                     put(renderer, push, pointer_pos - f.hot, output_scale, &f.buf, 1., Kind::Cursor);
+                    smear(renderer, push, pointer_pos, output_scale, &f, lfx);
                     living_height = f.height;
                     if lfx.shadow_on {
                         living_shadow = Some((f, lfx.shadow));
@@ -4324,8 +4348,34 @@ impl Niri {
                 if let Some(lfx) = living.as_ref().filter(|_| !zoomed) {
                     // angel-niri: the living pointer (cursor_fx): turned and scaled about the
                     // tip, its shadow drawn last (underneath)
-                    let f = crate::cursor_fx::frame(icon, scale, &cursor, idx, lfx);
+                    // the theme's own bigger picture for a bigger draw, when the rest is a
+                    // whole magnification (pixels stay crisp); a theme of one size as before
+                    let want = (f64::from(self.cursor_manager.size()) * f64::from(scale) * lfx.size)
+                        .round() as i32;
+                    let base_w = cursor.frames()[idx].width;
+                    let near = (lfx.size > 1.)
+                        .then(|| self.cursor_manager.get_cursor_near(icon, want))
+                        .flatten()
+                        .and_then(|b| {
+                            let (bi, _) = b.frame(self.start_time.elapsed().as_millis() as u32);
+                            let big_w = f64::from(b.frames()[bi].width);
+                            let rest = lfx.size * f64::from(base_w) / big_w;
+                            // a whole size keeps a whole rest (pixels stay crisp); a size asked in
+                            // quarters takes the nearer picture and magnifies what is left
+                            let whole = lfx.size.fract() != 0.
+                                || (rest - rest.round()).abs() < 0.01 && rest.round() >= 1.;
+                            (b.frames()[bi].width > base_w && whole).then(|| {
+                                let mut fx = lfx.clone();
+                                fx.size = if lfx.size.fract() == 0. { rest.round() } else { rest };
+                                (b, bi, fx)
+                            })
+                        });
+                    let f = match &near {
+                        Some((b, bi, fx)) => crate::cursor_fx::frame(icon, scale, b, *bi, fx),
+                        None => crate::cursor_fx::frame(icon, scale, &cursor, idx, lfx),
+                    };
                     put(renderer, push, pointer_pos - f.hot, output_scale, &f.buf, 1., Kind::Cursor);
+                    smear(renderer, push, pointer_pos, output_scale, &f, lfx);
                     living_height = f.height;
                     if lfx.shadow_on {
                         living_shadow = Some((f, lfx.shadow));
@@ -4382,7 +4432,7 @@ impl Niri {
             }
             if let Some((f, (ox, oy, a))) = living_shadow {
                 // whole art pixels away
-                let at = pointer_pos - f.hot + Point::from((ox * lfx.size, oy * lfx.size));
+                let at = pointer_pos - f.shadow_hot + Point::from((ox * lfx.size, oy * lfx.size));
                 put(renderer, push, at, output_scale, &f.shadow, a, Kind::Unspecified);
             }
         }

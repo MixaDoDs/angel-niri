@@ -25,6 +25,8 @@ pub struct CursorManager {
     size: u8,
     current_cursor: CursorImageStatus,
     named_cursor_cache: RefCell<XCursorCache>,
+    /// angel-niri: pictures by their pixel size (the living pointer's bigger draws)
+    sized_cursor_cache: RefCell<XCursorCache>,
 }
 
 impl CursorManager {
@@ -38,6 +40,7 @@ impl CursorManager {
             size,
             current_cursor: CursorImageStatus::default_named(),
             named_cursor_cache: Default::default(),
+            sized_cursor_cache: Default::default(),
         }
     }
 
@@ -47,6 +50,7 @@ impl CursorManager {
         self.theme = CursorTheme::load(theme);
         self.size = size;
         self.named_cursor_cache.get_mut().clear();
+        self.sized_cursor_cache.get_mut().clear();
     }
 
     /// Checks if the cursor WlSurface is alive, and if not, cleans it up.
@@ -156,6 +160,33 @@ impl CursorManager {
 
     /// Load the cursor with the given `name` from the file system picking the closest
     /// one to the given `size`.
+    /// angel-niri: the named cursor's picture closest to `px` pixels. The living pointer
+    /// (cursor_fx) draws the arrow bigger than the theme size; a theme's own bigger picture
+    /// beats magnifying the small one (a smooth cursor went jagged).
+    pub fn get_cursor_near(&self, icon: CursorIcon, px: i32) -> Option<Rc<XCursor>> {
+        self.sized_cursor_cache
+            .borrow_mut()
+            .entry((icon, px))
+            .or_insert_with_key(|(icon, px)| {
+                let mut cursor = Self::load_xcursor(&self.theme, icon.name(), *px);
+                if cursor.is_err() {
+                    for name in icon.alt_names() {
+                        cursor = Self::load_xcursor(&self.theme, name, *px);
+                        if cursor.is_ok() {
+                            break;
+                        }
+                    }
+                }
+                cursor.ok().map(Rc::new)
+            })
+            .clone()
+    }
+
+    /// The theme size, logical px.
+    pub fn size(&self) -> u8 {
+        self.size
+    }
+
     fn load_xcursor(theme: &CursorTheme, name: &str, size: i32) -> anyhow::Result<XCursor> {
         let _span = tracy_client::span!("load_xcursor");
 

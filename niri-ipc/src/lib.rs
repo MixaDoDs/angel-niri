@@ -749,7 +749,7 @@ pub enum Action {
         /// On or off.
         #[cfg_attr(feature = "clap", arg(action = clap::ArgAction::Set))]
         on: bool,
-        /// How many times bigger the pointer is drawn, 1 to 4, rounded to a whole number.
+        /// How many times bigger the pointer is drawn, 1 to 4, in quarters.
         #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
         #[serde(default = "default_cursor_fx_one")]
         size: f64,
@@ -757,9 +757,9 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
         #[serde(default = "default_cursor_fx_one")]
         sway: f64,
-        /// Ignored (the smear was removed); kept so older callers still parse.
-        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
-        #[serde(default = "default_cursor_fx_one")]
+        /// Smear when fast, 0 to 3 (0 = none, the default).
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 0.))]
+        #[serde(default)]
         blur: f64,
         /// Click dip and ring, 0 to 3 (0 = none).
         #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
@@ -773,10 +773,20 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
         #[serde(default = "default_cursor_fx_one")]
         shadow_dist: f64,
-        /// Ignored (the shadow is a hard pixel silhouette); kept so older callers still parse.
-        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
-        #[serde(default = "default_cursor_fx_one")]
+        /// Soft shadow edges, 0 to 4 (0 = a hard pixel silhouette, the default).
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 0.))]
+        #[serde(default)]
         shadow_soft: f64,
+    },
+    /// Make the living pointer hop on a beat of the music (angel-niri cursor_fx): it grows from
+    /// its tip and its shadow drops away, then springs back. `strength` 0 to 3; 0 is a probe
+    /// (accepted, nothing moves). Only while the living pointer is on.
+    #[cfg_attr(feature = "clap", clap(about = "Make the living pointer hop on a beat"))]
+    CursorKick {
+        /// How high it hops, 0 to 3 (1 = normal).
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
+        #[serde(default)]
+        strength: f64,
     },
     /// Set up the camera that follows the pointer (angel-niri).
     ///

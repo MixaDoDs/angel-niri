@@ -1119,16 +1119,23 @@ impl State {
                 crate::window_throw::set(strength, bounce, squash, wobble);
             }
             // blur and shadow_soft are gone (03.11): still accepted from older shells, unused
-            Action::SetCursorFx(on, size, sway, _blur, bounce, shadow, shadow_dist, _soft) => {
+            Action::SetCursorFx(on, size, sway, blur, bounce, shadow, shadow_dist, shadow_soft) => {
                 crate::cursor_fx::set(crate::cursor_fx::Params {
                     on,
                     size,
                     sway,
+                    blur,
                     bounce,
                     shadow,
                     shadow_dist,
+                    shadow_soft,
                 });
                 self.niri.queue_redraw_all();
+            }
+            Action::CursorKick(strength) => {
+                if crate::cursor_fx::kick(strength, self.niri.clock.now()) {
+                    self.niri.queue_redraw_all();
+                }
             }
             Action::SetCursorCamera(allowed, zoom, smooth, blur) => {
                 crate::camera::set(crate::camera::Params {
