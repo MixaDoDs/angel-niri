@@ -100,6 +100,9 @@ pub struct Mapped {
 
     /// angel-niri: whether this window is minimized (kept out of the layout).
     is_minimized: bool,
+    /// angel-niri: nobody sees it now (another workspace shown, out of the view, under a
+    /// fullscreen window): Suspended like a minimized one, unless it is being cast.
+    is_hidden: bool,
 
     /// angel-niri (scene.rs): marked to stand behind a wallpaper scene's nearer things, and
     /// whether it is drawn so now.
@@ -321,6 +324,7 @@ impl Mapped {
             is_active_in_column: true,
             is_floating: false,
             is_minimized: false,
+            is_hidden: false,
             behind_scene: false,
             render_behind_scene: false,
             is_window_cast_target: false,
@@ -451,7 +455,7 @@ impl Mapped {
 
         self.is_window_cast_target = value;
         self.need_to_recompute_rules = true;
-        if self.is_minimized {
+        if self.is_minimized || self.is_hidden {
             self.update_toplevel_suspension();
             self.send_pending_configure();
         }
@@ -459,7 +463,8 @@ impl Mapped {
 
     fn update_toplevel_suspension(&self) {
         self.toplevel().with_pending_state(|state| {
-            if self.is_minimized && !self.is_window_cast_target {
+            // satellite passes it on to X11 apps as _NET_WM_STATE_HIDDEN
+            if (self.is_minimized || self.is_hidden) && !self.is_window_cast_target {
                 state.states.set(xdg_toplevel::State::Suspended);
             } else {
                 state.states.unset(xdg_toplevel::State::Suspended);
@@ -1149,6 +1154,14 @@ impl LayoutElement for Mapped {
     fn set_minimized(&mut self, minimized: bool) {
         self.is_minimized = minimized;
         // A minimized window may stop drawing when nobody is capturing it.
+        self.update_toplevel_suspension();
+    }
+
+    fn set_hidden(&mut self, hidden: bool) {
+        if self.is_hidden == hidden {
+            return;
+        }
+        self.is_hidden = hidden;
         self.update_toplevel_suspension();
     }
 

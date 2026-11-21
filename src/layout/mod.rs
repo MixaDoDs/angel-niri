@@ -375,6 +375,9 @@ pub trait LayoutElement {
         false
     }
     fn set_minimized(&mut self, _minimized: bool) {}
+    /// angel-niri: tells the window whether anyone can see it now (its workspace shown, inside
+    /// the view, not under a fullscreen window); an unseen one may stop drawing.
+    fn set_hidden(&mut self, _hidden: bool) {}
     fn is_minimized(&self) -> bool {
         false
     }
@@ -5514,8 +5517,23 @@ impl<W: LayoutElement> Layout<W> {
                         mon.dnd_scroll_gesture_end();
                     }
 
+                    // angel-niri: only the active workspace is seen, unless the overview or a
+                    // switch (animation or gesture) shows the others too
+                    let all_seen = self.overview_open || mon.workspace_switch.is_some();
                     for (ws_idx, ws) in mon.workspaces.iter_mut().enumerate() {
                         let is_focused = is_active && ws_idx == mon.active_workspace_idx;
+                        let hidden = !all_seen && ws_idx != mon.active_workspace_idx;
+                        // on the shown workspace: a window scrolled out of the view, a tab behind
+                        // another, one under a fullscreen window isn't seen either
+                        let seen = if hidden || all_seen {
+                            None
+                        } else {
+                            ws.seen_window_ids()
+                        };
+                        for win in ws.windows_mut() {
+                            let unseen = seen.as_ref().is_some_and(|s| !s.contains(win.id()));
+                            win.set_hidden(hidden || unseen);
+                        }
                         ws.refresh(is_active, is_focused);
 
                         if let Some(is_scrolling) = ongoing_scrolling_dnd {
