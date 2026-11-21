@@ -3780,6 +3780,12 @@ impl<W: LayoutElement> Layout<W> {
                 removed.is_floating,
                 None,
             );
+            // angel-niri (#171): larger than the new monitor, a floating window fits onto it
+            if removed.is_floating && mon_idx != new_idx {
+                if let Some(ws) = mon.workspaces.iter_mut().find(|ws| ws.id() == ws_id) {
+                    ws.fit_floating_into_working_area(&window);
+                }
+            }
             if activate.map_smart(|| false) {
                 *active_monitor_idx = new_idx;
             }
@@ -4884,8 +4890,15 @@ impl<W: LayoutElement> Layout<W> {
                         if let Some(ws) = mon.workspaces.iter_mut().find(|ws| ws.id() == ws_id) {
                             if let Some(snap) = move_.snap {
                                 ws.set_floating_snap(&win_id, Some(snap));
-                            } else if crate::stacking::on() && throw.is_none() {
-                                ws.keep_floating_below_top(&win_id);
+                            } else {
+                                // angel-niri (#171): larger than this monitor, it fits onto it
+                                // (a thrown one flies on as it is)
+                                if throw.is_none() {
+                                    ws.fit_floating_into_working_area(&win_id);
+                                    if crate::stacking::on() {
+                                        ws.keep_floating_below_top(&win_id);
+                                    }
+                                }
                             }
                         }
                     }

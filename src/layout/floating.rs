@@ -677,6 +677,34 @@ impl<W: LayoutElement> FloatingSpace<W> {
         }
     }
 
+    /// angel-niri (#171): a window larger than the working area (dragged here from a bigger
+    /// monitor) shrinks to fit it and comes fully onto it, as Mutter and KWin do on a move to
+    /// another monitor; one that fits keeps its size and place.
+    pub fn fit_into_working_area(&mut self, id: &W::Id) {
+        let Some(idx) = self.idx_of(id) else {
+            return;
+        };
+        let area = self.working_area;
+        let size = self.tiles[idx].tile_expected_or_current_size();
+        let (wide, tall) = (size.w > area.size.w, size.h > area.size.h);
+        if !wide && !tall {
+            return;
+        }
+        if wide {
+            self.set_window_width(Some(id), SizeChange::SetProportion(100.), true);
+        }
+        if tall {
+            self.set_window_height(Some(id), SizeChange::SetProportion(100.), true);
+        }
+        let fit: Size<f64, Logical> = Size::from((size.w.min(area.size.w), size.h.min(area.size.h)));
+        let pos = self.data[idx].logical_pos;
+        let pos = Point::from((
+            pos.x.clamp(area.loc.x, area.loc.x + area.size.w - fit.w),
+            pos.y.clamp(area.loc.y, area.loc.y + area.size.h - fit.h),
+        ));
+        self.move_to(idx, pos, true);
+    }
+
     /// angel-niri (stacking.rs): the window leaves its snapped part without going back to its
     /// old size (it is being resized by hand); returns the size it had before it snapped.
     pub fn forget_snap(&mut self, id: &W::Id) -> Option<Size<f64, Logical>> {

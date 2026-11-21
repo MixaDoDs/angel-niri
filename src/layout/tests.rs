@@ -4775,3 +4775,71 @@ proptest! {
         check_ops_with_options(options, ops);
     }
 }
+
+// angel-niri (#171): a floating window moved onto a smaller monitor fits onto it.
+fn floating_onto_small_monitor(stacking: bool, size: (i32, i32), by_keys: bool) -> Rectangle<f64, Logical> {
+    let mut layout = Layout::default();
+    if stacking {
+        layout.set_stacking(true);
+    }
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddOutput(1),
+            // 640×360 logical
+            Op::AddScaledOutput { id: 2, scale: 2., layout_config: None },
+            Op::FocusOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams {
+                    is_floating: true,
+                    bbox: Rectangle::from_size(Size::from(size)),
+                    ..TestWindowParams::new(0)
+                },
+            },
+            Op::Communicate(0),
+            Op::CompleteAnimations,
+        ],
+    );
+    let moves = if by_keys {
+        vec![Op::MoveWindowToOutput { window_id: Some(0), output_id: 2, target_ws_idx: None }]
+    } else {
+        vec![
+            Op::InteractiveMoveBegin { window: 0, output_idx: 1, px: 500., py: 300. },
+            Op::InteractiveMoveUpdate { window: 0, dx: 50., dy: 0., output_idx: 1, px: 550., py: 300. },
+            Op::InteractiveMoveUpdate { window: 0, dx: 400., dy: 0., output_idx: 2, px: 200., py: 150. },
+            Op::InteractiveMoveEnd { window: 0 },
+        ]
+    };
+    check_ops_on_layout(&mut layout, moves);
+    check_ops_on_layout(&mut layout, [Op::Communicate(0), Op::CompleteAnimations]);
+    let (mon, ws) = layout
+        .monitors()
+        .flat_map(|m| m.workspaces.iter().map(move |ws| (m, ws)))
+        .find(|(_, ws)| ws.has_window(&0))
+        .unwrap();
+    assert_eq!(mon.output_name(), "output2");
+    let (tile, pos, _) = ws.tiles_with_render_positions().next().unwrap();
+    Rectangle::new(pos, tile.tile_size())
+}
+
+#[test]
+fn floating_fits_smaller_monitor() {
+    let area = Rectangle::from_size(Size::from((640., 360.)));
+    for stacking in [false, true] {
+        for by_keys in [false, true] {
+            let rect = floating_onto_small_monitor(stacking, (1000, 600), by_keys);
+            assert!(
+                area.contains_rect(rect),
+                "stacking {stacking}, by keys {by_keys}: {rect:?} is not inside {area:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn floating_that_fits_keeps_its_size_on_another_monitor() {
+    for by_keys in [false, true] {
+        let rect = floating_onto_small_monitor(true, (300, 200), by_keys);
+        assert_eq!(rect.size, Size::from((300., 200.)), "by keys {by_keys}");
+    }
+}

@@ -2336,6 +2336,11 @@ impl<W: LayoutElement> Workspace<W> {
         self.floating.keep_below_top(id);
     }
 
+    /// angel-niri (#171): see `FloatingSpace::fit_into_working_area`.
+    pub fn fit_floating_into_working_area(&mut self, id: &W::Id) {
+        self.floating.fit_into_working_area(id);
+    }
+
     /// angel-niri (window_throw.rs): sends a floating window flying.
     pub fn throw_floating(&mut self, id: &W::Id, vel: Point<f64, Logical>) {
         self.floating.throw(id, vel);
