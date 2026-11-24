@@ -1027,3 +1027,74 @@ fn snap_group_shares_its_edge_and_comes_up_together() {
     assert_eq!(x_of(&b), Some(1060.));
     set_stacking(&mut f, id, false);
 }
+
+// on top and sticky hold for a floating window in the scrolling layout too (the shell's mini
+// island, 24.11); leaving stacking clears them only on the windows stacking floated
+#[test]
+fn on_top_and_sticky_outside_stacking() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let tiled = open(&mut f, id, 100, 100);
+    let island = open(&mut f, id, 100, 100);
+    f.niri().layout.toggle_window_floating(None);
+    f.double_roundtrip(id);
+    let flags = |f: &mut Fixture, w: &Window| {
+        let (_, m) = (f.niri().layout.windows())
+            .find(|(_, m)| &m.window == w)
+            .unwrap();
+        (m.on_top(), m.sticky(), m.id().get())
+    };
+    let island_id = flags(&mut f, &island).2;
+    let tiled_id = flags(&mut f, &tiled).2;
+
+    f.niri_state()
+        .set_window_flags(Some(island_id), Some(true), Some(true), Some(true));
+    f.niri_state()
+        .set_window_flags(Some(tiled_id), None, Some(true), Some(true));
+    let (on_top, sticky, _) = flags(&mut f, &island);
+    assert!(on_top && sticky, "a floating window outside stacking took no flags");
+    assert!(!flags(&mut f, &tiled).0, "a tiled window took on top");
+    let shaded = (f.niri().layout.windows()).any(|(_, m)| m.window == island && m.shaded());
+    assert!(!shaded, "shaded outside stacking");
+
+    // sticky: it follows to the next workspace
+    f.niri().layout.switch_workspace(1);
+    f.niri().layout.refresh_sticky();
+    assert!(floating(&mut f).contains(&island), "sticky stayed behind");
+    f.niri().layout.switch_workspace(0);
+    f.niri().layout.refresh_sticky();
+
+    // a stacking round: the island keeps its flags, a window stacking floated loses them
+    set_stacking(&mut f, id, true);
+    f.niri_state()
+        .set_window_flags(Some(tiled_id), None, Some(true), None);
+    assert!(flags(&mut f, &tiled).0);
+    f.niri_state().clear_window_flags();
+    set_stacking(&mut f, id, false);
+    assert!(flags(&mut f, &island).0 && flags(&mut f, &island).1, "the island lost its flags");
+    assert!(!flags(&mut f, &tiled).0, "a window back in its column stayed on top");
+}
+
+// the shell's opacity goes over the rules' and back (the mini island, 24.11)
+#[test]
+fn window_opacity_over_rules() {
+    use crate::layout::LayoutElement as _;
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let w = open(&mut f, id, 100, 100);
+    let opacity = |f: &mut Fixture| {
+        (f.niri().layout.windows())
+            .find(|(_, m)| m.window == w)
+            .map(|(_, m)| (m.rules().opacity, m.id().get()))
+            .unwrap()
+    };
+    let (before, wid) = opacity(&mut f);
+    f.niri_state().set_window_opacity(Some(wid), Some(0.6));
+    f.double_roundtrip(id);
+    assert_eq!(opacity(&mut f).0, Some(0.6));
+    f.niri_state().set_window_opacity(Some(wid), Some(1.));
+    f.double_roundtrip(id);
+    assert_eq!(opacity(&mut f).0, before);
+}

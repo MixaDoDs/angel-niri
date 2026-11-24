@@ -902,6 +902,19 @@ pub enum Action {
         #[serde(default)]
         sticky: Option<bool>,
     },
+    /// Make a window see-through, over its window rules' opacity (angel-niri: the shell's mini
+    /// island); none or 1 gives the rules' back. Full screen it shows whole, as with the rule.
+    #[cfg_attr(feature = "clap", clap(about = "Set a window's opacity over its rules"))]
+    SetWindowOpacity {
+        /// Id of the window; the focused one if not given.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        id: Option<u64>,
+        /// From 0 to 1; none: the window rules' again.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        opacity: Option<f32>,
+    },
     /// Ask the shell for a window's menu at its title bar, as a right click there does
     /// (angel-niri, while stacking: [`Event::WindowMenuRequested`]).
     #[cfg_attr(feature = "clap", clap(about = "Ask the shell for a window's menu"))]

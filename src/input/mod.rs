@@ -1236,6 +1236,9 @@ impl State {
             Action::SetWindowFlags(id, shaded, on_top, sticky) => {
                 self.set_window_flags(id, shaded, on_top, sticky);
             }
+            Action::SetWindowOpacity(id, opacity) => {
+                self.set_window_opacity(id, opacity);
+            }
             Action::RequestWindowMenu(id) => {
                 self.request_window_menu(id);
             }

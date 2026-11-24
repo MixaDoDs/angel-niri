@@ -114,6 +114,8 @@ pub struct Mapped {
 
     /// Whether this window should ignore opacity set through window rules.
     ignore_opacity_window_rule: bool,
+    /// angel-niri (desk_flags.rs): an opacity the shell set, over the rules' one.
+    opacity_override: Option<f32>,
 
     /// Buffer to draw instead of the window when it should be blocked out.
     block_out_buffer: RefCell<SolidColorBuffer>,
@@ -329,6 +331,7 @@ impl Mapped {
             render_behind_scene: false,
             is_window_cast_target: false,
             ignore_opacity_window_rule: false,
+            opacity_override: None,
             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
             privacy_look: RefCell::new(Default::default()),
             blur_config: config.blur,
@@ -370,7 +373,11 @@ impl Mapped {
     pub fn recompute_window_rules(&mut self, rules: &[WindowRule], is_at_startup: bool) -> bool {
         self.need_to_recompute_rules = false;
 
-        let new_rules = ResolvedWindowRules::compute(rules, WindowRef::Mapped(self), is_at_startup);
+        let mut new_rules =
+            ResolvedWindowRules::compute(rules, WindowRef::Mapped(self), is_at_startup);
+        if let Some(o) = self.opacity_override {
+            new_rules.opacity = Some(o);
+        }
         if new_rules == self.rules {
             return false;
         }
@@ -427,6 +434,15 @@ impl Mapped {
 
     pub fn is_window_cast_target(&self) -> bool {
         self.is_window_cast_target
+    }
+
+    /// angel-niri (desk_flags.rs): the rules are computed again with it on the next refresh.
+    pub fn set_opacity_override(&mut self, opacity: Option<f32>) {
+        if self.opacity_override != opacity {
+            self.opacity_override = opacity;
+            self.ignore_opacity_window_rule = false;
+            self.need_to_recompute_rules = true;
+        }
     }
 
     pub fn toggle_ignore_opacity_window_rule(&mut self) {

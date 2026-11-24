@@ -5773,6 +5773,11 @@ impl<W: LayoutElement> Layout<W> {
         moved
     }
 
+    /// angel-niri (desk_flags.rs): the windows stacking floated, to tile again when it ends.
+    pub fn stacked_ids(&self) -> &[W::Id] {
+        &self.stacked
+    }
+
     /// angel-niri (desk_flags.rs): after windows were shaded or put on top.
     pub fn restack_floating(&mut self) {
         for ws in self.workspaces_mut() {
