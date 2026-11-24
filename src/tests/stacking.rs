@@ -1098,3 +1098,54 @@ fn window_opacity_over_rules() {
     f.double_roundtrip(id);
     assert_eq!(opacity(&mut f).0, before);
 }
+
+// a handle of the shell's above a floating window (the island's ear) moves it with the pointer
+// keeping its hold; near an edge it clings to it, a gap in (magnet.rs)
+#[test]
+fn handle_above_moves_and_edges_pull() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let a = open(&mut f, id, 300, 200);
+    f.niri().layout.toggle_window_floating(None);
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+    let output = f.niri_output(1);
+    let pos = |f: &mut Fixture| {
+        let ws = f.niri().layout.active_workspace().unwrap();
+        ws.floating().tiles_with_offsets().next().unwrap().1
+    };
+    let p0 = pos(&mut f);
+
+    let layout = &mut f.niri().layout;
+    layout.grab_above = true;
+    let start = p0 + Point::from((50., -10.));
+    let began = layout.interactive_move_begin(a.clone(), &output, start);
+    assert!(began);
+    let to = start + Point::from((101., 100.));
+    layout.interactive_move_update(&a, Point::from((100., 100.)), output.clone(), to);
+    f.niri_complete_animations();
+    let layout = &mut f.niri().layout;
+    layout.interactive_move_update(&a, Point::from((1., 0.)), output.clone(), to);
+    layout.interactive_move_end(&a);
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+    let p1 = pos(&mut f);
+    assert_eq!((p1.x - p0.x, p1.y - p0.y), (101., 100.), "it jumped to the pointer");
+    assert!(!f.niri().layout.grab_above, "the leave to hold above outlived its move");
+
+    // its left edge 10 px off the gap: against the gap
+    let gaps = 16.; // niri's default
+    let layout = &mut f.niri().layout;
+    let start = p1 + Point::from((50., 50.));
+    layout.interactive_move_begin(a.clone(), &output, start);
+    let to = Point::from((gaps + 10. + 50., start.y));
+    layout.interactive_move_update(&a, Point::from((-300., 0.)), output.clone(), to);
+    f.niri_complete_animations();
+    let layout = &mut f.niri().layout;
+    layout.interactive_move_update(&a, Point::from((-1., 0.)), output.clone(), to);
+    layout.interactive_move_end(&a);
+    f.double_roundtrip(id);
+    let p2 = pos(&mut f);
+    assert_eq!((p2.x, p2.y), (gaps, p1.y), "no pull to the edge");
+}

@@ -10,7 +10,11 @@
 //! them only on the windows stacking floated, as those tile again.
 
 use niri_ipc::Event;
+use smithay::input::pointer::Focus;
+use smithay::utils::SERIAL_COUNTER;
 
+use crate::input::move_grab::MoveGrab;
+use crate::input::AnyStartData;
 use crate::layout::LayoutElement as _;
 use crate::niri::State;
 
@@ -48,6 +52,31 @@ impl State {
         self.niri.layout.restack_floating();
         self.niri.layout.refresh_sticky();
         self.niri.queue_redraw_all();
+    }
+
+    /// A floating window (`id`, else the focused one) goes with the pointer while its button is
+    /// held — the press was on a handle of the shell's (a layer surface): niri's own move from
+    /// there, magnetic edges, throws and all. Nothing without a button held.
+    pub fn move_window_with_pointer(&mut self, id: Option<u64>) {
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let focused = self.niri.layout.focus().map(|m| m.id().get());
+        let Some(id) = id.or(focused) else {
+            return;
+        };
+        let Some(window) = (self.niri.layout.windows())
+            .find(|(_, m)| m.id().get() == id && m.is_floating())
+            .map(|(_, m)| m.window.clone())
+        else {
+            return;
+        };
+        let start = AnyStartData::Pointer(start_data);
+        if let Some(grab) = MoveGrab::new(self, start, window, false, None) {
+            self.niri.layout.grab_above = true;
+            pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
+        }
     }
 
     /// The window's opacity over its rules (`id`, else the focused one); none or 1: the rules'.

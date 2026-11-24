@@ -510,6 +510,9 @@ pub struct Layout<W: LayoutElement> {
     /// angel-niri (stacking.rs): a window just shaken while dragged, and the others on its
     /// workspace.
     shaken: Option<(W::Id, Vec<W::Id>)>,
+    /// angel-niri (desk_flags.rs): the next interactive move may be held above the window (the
+    /// shell's handle over it: the island's ear), the pointer staying where it took hold.
+    pub grab_above: bool,
     /// angel-niri (stacking.rs): windows sent full screen onto a workspace of their own, and the
     /// workspace each came from.
     // shortcut: a closed window's entry stays (ids are never reused); prune it if this grows.
@@ -629,6 +632,8 @@ struct InteractiveMoveData<W: LayoutElement> {
     pub(self) snap: Option<crate::stacking::Snap>,
     /// angel-niri (stacking.rs): whether it is being shaken.
     pub(self) shake: crate::stacking::Shake,
+    /// angel-niri (magnet.rs): how far an edge near the screen's pulls the window, kept on release.
+    pub(self) magnet: Point<f64, Logical>,
 }
 
 #[derive(Debug)]
@@ -818,7 +823,8 @@ impl<W: LayoutElement> InteractiveMoveData<W> {
         ));
         let pos = self.pointer_pos_within_output
             - (pointer_offset_within_window + self.tile.window_loc() - self.tile.render_offset())
-                .upscale(zoom);
+                .upscale(zoom)
+            + self.magnet;
         // Round to physical pixels.
         pos.to_physical_precise_round(scale).to_logical(scale)
     }
@@ -940,6 +946,7 @@ impl<W: LayoutElement> Layout<W> {
             throw_outs: 0,
             fullscreen_from: Vec::new(),
             shaken: None,
+            grab_above: false,
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
@@ -977,6 +984,7 @@ impl<W: LayoutElement> Layout<W> {
             throw_outs: 0,
             fullscreen_from: Vec::new(),
             shaken: None,
+            grab_above: false,
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
@@ -4305,6 +4313,7 @@ impl<W: LayoutElement> Layout<W> {
         if self.interactive_move.is_some() {
             return false;
         }
+        let grab_above = std::mem::take(&mut self.grab_above);
 
         let Some((mon, (ws, ws_geo))) = self.monitors().find_map(|mon| {
             mon.workspaces_with_render_geo()
@@ -4333,7 +4342,11 @@ impl<W: LayoutElement> Layout<W> {
             start_pos_within_output - tile_pos - window_offset.upscale(zoom);
         let window_size = tile.window_size().upscale(zoom);
         // angel-niri (stacking): a title bar grabbed above the window stays under the pointer.
-        let above = tile.title_height() * zoom / window_size.h;
+        let above = if grab_above {
+            f64::INFINITY
+        } else {
+            tile.title_height() * zoom / window_size.h
+        };
         let pointer_ratio_within_window = (
             f64::clamp(pointer_offset_within_window.x / window_size.w, 0., 1.),
             f64::clamp(pointer_offset_within_window.y / window_size.h, -above, 1.),
@@ -4522,6 +4535,7 @@ impl<W: LayoutElement> Layout<W> {
                     velocity: Default::default(),
                     snap: None,
                     shake: Default::default(),
+                    magnet: Point::from((0., 0.)),
                 };
                 data.velocity
                     .add(self.clock.now(), data.pointer_pos_within_output);
@@ -4642,6 +4656,21 @@ impl<W: LayoutElement> Layout<W> {
                         )
                     })
                     .flatten();
+
+                // angel-niri (magnet.rs): a floating window's edge near the screen's clings to it
+                move_.magnet = Point::from((0., 0.));
+                if move_.is_floating && !self.overview_open && move_.snap.is_none() {
+                    if let Some(mon) = self.monitor_for_output(&move_.output) {
+                        let gaps = self.options.layout.gaps;
+                        // where it lands if let go now (as interactive_move_end reckons)
+                        let pos = move_.tile_render_location(1.) - move_.tile.wobble_offset();
+                        move_.magnet = crate::magnet::pull(
+                            Rectangle::new(pos, move_.tile.tile_size()),
+                            mon.working_area(),
+                            gaps,
+                        );
+                    }
+                }
 
                 self.interactive_move = Some(InteractiveMoveState::Moving(move_));
             }

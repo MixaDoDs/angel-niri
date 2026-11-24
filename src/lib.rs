@@ -16,6 +16,7 @@ pub mod cursor_zoom;
 #[cfg(feature = "dbus")]
 pub mod dbus;
 pub mod desk_flags;
+pub mod magnet;
 pub mod desk_peek;
 pub mod desk_throw;
 pub mod desk_zero;

@@ -902,6 +902,16 @@ pub enum Action {
         #[serde(default)]
         sticky: Option<bool>,
     },
+    /// Move a floating window with the pointer while a button is held (angel-niri: a handle of
+    /// the shell's over it, the mini island's ear, asks on its press): the pointer keeps hold where
+    /// it took it, above the window too.
+    #[cfg_attr(feature = "clap", clap(about = "Move a window with the held pointer"))]
+    MoveWindowWithPointer {
+        /// Id of the window; the focused one if not given.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        id: Option<u64>,
+    },
     /// Make a window see-through, over its window rules' opacity (angel-niri: the shell's mini
     /// island); none or 1 gives the rules' back. Full screen it shows whole, as with the rule.
     #[cfg_attr(feature = "clap", clap(about = "Set a window's opacity over its rules"))]

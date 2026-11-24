@@ -327,7 +327,10 @@ pub enum Action {
     SetWindowBehindScene(u64, bool),
     #[knuffel(skip)]
     SetWindowFlags(Option<u64>, Option<bool>, Option<bool>, Option<bool>),
+    #[knuffel(skip)]
     SetWindowOpacity(Option<u64>, Option<f32>),
+    #[knuffel(skip)]
+    MoveWindowWithPointer(Option<u64>),
     #[knuffel(skip)]
     RequestWindowMenu(Option<u64>),
     #[knuffel(skip)]
@@ -814,6 +817,7 @@ impl From<niri_ipc::Action> for Action {
                 on_top,
                 sticky,
             } => Self::SetWindowFlags(id, shaded, on_top, sticky),
+            niri_ipc::Action::MoveWindowWithPointer { id } => Self::MoveWindowWithPointer(id),
             niri_ipc::Action::SetWindowOpacity { id, opacity } => {
                 Self::SetWindowOpacity(id, opacity)
             }
