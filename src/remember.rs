@@ -124,7 +124,7 @@ pub fn apply(
     }
 
     // the place: only when the rules name none, and only on an output still there
-    if rules.open_on_output.is_some() || rules.open_on_workspace.is_some() {
+    if !rules.open_on_output.is_empty() || rules.open_on_workspace.is_some() {
         return None;
     }
     let mut on_output = layout
@@ -137,7 +137,7 @@ pub fn apply(
     if !is_at_startup {
         rules.open_focused.get_or_insert(true);
     }
-    rules.open_on_output = Some(spot.output.clone());
+    rules.open_on_output = vec![spot.output.clone()];
     if let Some(name) = &spot.workspace {
         if layout.find_workspace_by_name(name).is_some() {
             rules.open_on_workspace = Some(name.clone());

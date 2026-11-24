@@ -53,7 +53,7 @@ pub struct ResolvedWindowRules {
     pub default_floating_position: Option<FloatingPosition>,
 
     /// Output to open this window on.
-    pub open_on_output: Option<String>,
+    pub open_on_output: Vec<String>,
 
     /// Workspace to open this window on.
     pub open_on_workspace: Option<String>,
@@ -235,8 +235,8 @@ impl ResolvedWindowRules {
                     resolved.default_floating_position = Some(x);
                 }
 
-                if let Some(x) = rule.open_on_output.as_deref() {
-                    open_on_output = Some(x);
+                if !rule.open_on_output.is_empty() {
+                    open_on_output = Some(&rule.open_on_output);
                 }
 
                 if let Some(x) = rule.open_on_workspace.as_deref() {
@@ -323,7 +323,7 @@ impl ResolvedWindowRules {
                 resolved.popups.merge_with(&rule.popups);
             }
 
-            resolved.open_on_output = open_on_output.map(|x| x.to_owned());
+            resolved.open_on_output = open_on_output.into_iter().flatten().cloned().collect();
 
             // angel-niri (pixel_corners.rs): a square corner asked for (radius 0) → the
             // staircase's; a window no rule gives a radius (a shell's own pixel boxes) stays
