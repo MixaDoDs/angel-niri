@@ -2030,8 +2030,13 @@ impl<W: LayoutElement> Layout<W> {
         mut f: impl FnMut(&W, Option<&Output>, Option<WorkspaceId>, WindowLayout),
     ) {
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
-            // We don't fill any positions for interactively moved windows.
-            let layout = move_.tile.ipc_layout_template();
+            // We don't fill any positions for interactively moved windows. angel-niri: where it
+            // is drawn on its output, for the shell's things that go with it (the island's ear);
+            // still no workspace
+            let mut layout = move_.tile.ipc_layout_template();
+            if !self.overview_open {
+                layout.tile_pos_in_workspace_view = Some(move_.tile_render_location(1.).into());
+            }
             f(move_.tile.window(), Some(&move_.output), None, layout);
         }
 
