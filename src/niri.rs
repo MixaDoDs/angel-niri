@@ -2904,7 +2904,7 @@ impl Niri {
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
                     state.backend.cleanup_texture_cache();
-                    state.niri.send_idle_cast_only_frame_callbacks();
+                    state.niri.send_cast_only_fallback_frames();
                     image_copy_capture_impl::wake_pending_minimized_captures(&state.niri);
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 },
@@ -6395,19 +6395,15 @@ impl Niri {
         }
     }
 
-    fn send_idle_cast_only_frame_callbacks(&self) {
+    fn send_cast_only_fallback_frames(&self) {
         if !self.monitors_active {
             return;
         }
 
         let frame_callback_time = get_monotonic_time();
+        // The same last-sent time is updated by the regular screencast callback path.
         let throttle = Some(Duration::from_millis(995));
         for output in self.output_state.keys() {
-            #[cfg(feature = "xdp-gnome-screencast")]
-            if self.is_output_cast(output) {
-                continue;
-            }
-
             for surface in layer_map_for_output(output).layers() {
                 if crate::cast_only::is_cast_only(surface.namespace()) {
                     surface.send_frame(output, frame_callback_time, throttle, |_, _| None);
