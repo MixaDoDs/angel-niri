@@ -278,6 +278,27 @@ fn wake_minimized_capture(niri: &Niri, id: MappedId) {
         return;
     }
 
+    send_minimized_capture_callback(niri, id);
+}
+
+pub(crate) fn wake_pending_minimized_captures(niri: &Niri) {
+    if !niri.monitors_active {
+        return;
+    }
+
+    // A client may submit a frame callback request without any damage. Keep the pending
+    // capture moving even after its one-shot frame retry has fired.
+    let pending_windows = niri
+        .image_copy_sessions
+        .iter()
+        .filter(|session| session.pending_frame.is_some())
+        .filter_map(|session| source_mapped_id(&session.session.source()));
+    for id in pending_windows {
+        send_minimized_capture_callback(niri, id);
+    }
+}
+
+fn send_minimized_capture_callback(niri: &Niri, id: MappedId) {
     let Some((mapped, Some(output))) = niri.find_capture_window_by_id(id) else {
         return;
     };

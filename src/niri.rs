@@ -2898,12 +2898,14 @@ impl Niri {
             )
             .unwrap();
 
-        // Keep texture cache cleanup independent of the configured offscreen FPS.
+        // Keep cache cleanup and capture fallbacks independent of the configured offscreen FPS.
         event_loop
             .insert_source(
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
                     state.backend.cleanup_texture_cache();
+                    state.niri.send_idle_cast_only_frame_callbacks();
+                    image_copy_capture_impl::wake_pending_minimized_captures(&state.niri);
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 },
             )
@@ -6390,6 +6392,27 @@ impl Niri {
 
         if let CursorImageStatus::Surface(surface) = self.cursor_manager.cursor_image() {
             send_frames_surface_tree(surface, output, frame_callback_time, None, should_send);
+        }
+    }
+
+    fn send_idle_cast_only_frame_callbacks(&self) {
+        if !self.monitors_active {
+            return;
+        }
+
+        let frame_callback_time = get_monotonic_time();
+        let throttle = Some(Duration::from_millis(995));
+        for output in self.output_state.keys() {
+            #[cfg(feature = "xdp-gnome-screencast")]
+            if self.is_output_cast(output) {
+                continue;
+            }
+
+            for surface in layer_map_for_output(output).layers() {
+                if crate::cast_only::is_cast_only(surface.namespace()) {
+                    surface.send_frame(output, frame_callback_time, throttle, |_, _| None);
+                }
+            }
         }
     }
 
