@@ -456,6 +456,8 @@ pub struct Niri {
     pub notified_activity_this_iteration: bool,
     pub pointer_inside_hot_corner: bool,
     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
+    pub(crate) live_crops: HashMap<String, crate::live_crop::LiveCrop>,
+    pub(crate) live_crop_pointer_release: Option<crate::live_crop::PointerRelease>,
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
@@ -642,6 +644,8 @@ pub struct PointContents {
     pub window: Option<(Window, HitType)>,
     // If surface belongs to a layer surface, this is that layer surface.
     pub layer: Option<LayerSurface>,
+    // A layer's content can redirect pointer input to the captured window.
+    pub(crate) live_crop: Option<crate::live_crop::LiveCropPointer>,
     // Point is over a hot corner.
     pub hot_corner: bool,
     // Point is over the overview.
@@ -927,6 +931,11 @@ impl State {
         self.niri.refresh_pointer_outputs();
         self.niri.global_space.refresh();
         self.niri.refresh_idle_inhibit();
+        if self.niri.live_crop_pointer_release.is_some() && !self.niri.has_live_crops() {
+            self.niri.live_crop_pointer_release = None;
+            self.niri.maybe_activate_pointer_constraint();
+            self.niri.queue_redraw_all();
+        }
         self.refresh_pointer_contents();
         self.niri.refresh_behind_scene();
         self.clipboard_keep_refresh();
@@ -1089,7 +1098,7 @@ impl State {
     pub fn move_cursor(&mut self, location: Point<f64, Logical>) {
         let mut under = match self.niri.pointer_visibility {
             PointerVisibility::Disabled => PointContents::default(),
-            _ => self.niri.contents_under(location),
+            _ => self.niri.pointer_contents_under(location),
         };
 
         // Disable the hidden pointer if the contents underneath have changed.
@@ -1312,7 +1321,7 @@ impl State {
         let location = pointer.current_location();
         let mut under = match self.niri.pointer_visibility {
             PointerVisibility::Disabled => PointContents::default(),
-            _ => self.niri.contents_under(location),
+            _ => self.niri.pointer_contents_under(location),
         };
 
         // We're not changing the global cursor location here, so if the contents did not change,
@@ -3082,6 +3091,8 @@ impl Niri {
             notified_activity_this_iteration: false,
             pointer_inside_hot_corner: false,
             pointer_constraint_position_hint: None,
+            live_crops: HashMap::new(),
+            live_crop_pointer_release: None,
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
@@ -4004,7 +4015,11 @@ impl Niri {
                 .or_else(window_under)
                 .or_else(|| layer_toplevel_under(Layer::Background));
         } else {
-            if self.is_inside_hot_corner(output, pos_within_output) {
+            let over_live_crop = under
+                .as_ref()
+                .and_then(|(_, (_, layer))| layer.as_ref())
+                .is_some_and(|layer| crate::live_crop::is_live_crop(layer.namespace()));
+            if !over_live_crop && self.is_inside_hot_corner(output, pos_within_output) {
                 rv.overview = is_overview_open;
                 rv.hot_corner = true;
                 return rv;
@@ -4338,6 +4353,15 @@ impl Niri {
         // Get the render cursor to draw.
         let cursor_scale = output_scale.integer_scale();
         let mut render_cursor = self.cursor_manager.get_render_cursor(cursor_scale);
+        if matches!(render_cursor, RenderCursor::Hidden)
+            && (self.live_crop_pointer_release.is_some() || self.pointer_contents.live_crop.is_some())
+        {
+            render_cursor = RenderCursor::Named {
+                icon: CursorIcon::Default,
+                scale: cursor_scale,
+                cursor: self.cursor_manager.get_default_cursor(cursor_scale),
+            };
+        }
 
         let output_scale = Scale::from(output.current_scale().fractional_scale());
 
@@ -5598,7 +5622,9 @@ impl Niri {
         let client = self.seat.input_method().client();
         self.layers_in_render_order(layer_map, layer, false)
             .filter(move |(mapped, _)| {
-                client.is_some() && mapped.surface().wl_surface().client() == client
+                !crate::live_crop::is_live_crop(mapped.surface().namespace())
+                    && client.is_some()
+                    && mapped.surface().wl_surface().client() == client
             })
     }
 
@@ -5613,6 +5639,9 @@ impl Niri {
         push: &mut dyn FnMut(LayerSurfaceRenderElement<R>),
     ) {
         for (mapped, geo) in self.layers_in_render_order(layer_map, layer, for_backdrop) {
+            if self.hide_live_crop_layer(mapped.surface().namespace(), ctx.target) {
+                continue;
+            }
             let loc = geo.loc.to_f64();
             let xray_pos = xray_pos.offset(loc);
             mapped.render_normal(ctx.r(), ns, loc, xray_pos, push);
@@ -5630,6 +5659,9 @@ impl Niri {
         push: &mut dyn FnMut(LayerSurfaceRenderElement<R>),
     ) {
         for (mapped, geo) in self.layers_in_render_order(layer_map, layer, for_backdrop) {
+            if self.hide_live_crop_layer(mapped.surface().namespace(), ctx.target) {
+                continue;
+            }
             let loc = geo.loc.to_f64();
             let xray_pos = xray_pos.offset(loc);
             mapped.render_popups(ctx.r(), ns, loc, xray_pos, push);
@@ -7962,6 +7994,10 @@ impl Niri {
     ///
     /// Make sure the pointer location and contents are up to date before calling this.
     pub fn maybe_activate_pointer_constraint(&self) {
+        if self.live_crop_pointer_release.is_some() || self.pointer_contents.live_crop.is_some() {
+            return;
+        }
+
         let Some((surface, surface_loc)) = &self.pointer_contents.surface else {
             return;
         };

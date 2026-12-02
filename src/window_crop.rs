@@ -11,6 +11,7 @@ use anyhow::{bail, ensure, Context as _, Result};
 use calloop::EventLoop;
 use calloop_wayland_source::WaylandSource;
 use memmap2::{Mmap, MmapOptions};
+use niri::live_crop::NormalizedCrop;
 use niri::window::mapped::MappedId;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
@@ -34,7 +35,7 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_SHM_BYTES: usize = 128 * 1024 * 1024;
 
 pub fn run(id: u64, directory: &Path, once: bool, crop: &str, limit: (u32, u32)) -> Result<()> {
-    let crop = Crop::parse(crop)?;
+    let crop = NormalizedCrop::parse(crop)?;
     let directory = private_directory(directory)?;
     let connection = Connection::connect_to_env().context("connect to Wayland")?;
     let (globals, mut queue) = registry_queue_init::<CaptureState>(&connection)?;
@@ -255,7 +256,13 @@ impl SharedBuffer {
         })
     }
 
-    fn save(&self, directory: &Path, basename: &str, crop: &Crop, limit: (u32, u32)) -> Result<()> {
+    fn save(
+        &self,
+        directory: &Path,
+        basename: &str,
+        crop: &NormalizedCrop,
+        limit: (u32, u32),
+    ) -> Result<()> {
         let temporary = directory.join(".frame.tmp");
         let file = OpenOptions::new()
             .write(true)
@@ -265,7 +272,8 @@ impl SharedBuffer {
             .custom_flags(libc::O_NOFOLLOW)
             .open(&temporary)?;
         let mut writer = BufWriter::new(file);
-        crop.write_ppm(
+        write_crop_ppm(
+            *crop,
             &mut writer,
             &self.pixels,
             self.params.width as usize,
@@ -284,77 +292,34 @@ impl Drop for SharedBuffer {
     }
 }
 
-struct Crop {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
+fn write_crop_ppm(
+    crop: NormalizedCrop,
+    writer: &mut impl Write,
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    limit: (u32, u32),
+) -> io::Result<()> {
+    let (x, y, crop_width, crop_height) = crop.pixel_bounds(width, height);
+    let scale = (limit.0 as f64 / crop_width as f64)
+        .min(limit.1 as f64 / crop_height as f64)
+        .min(1.0);
+    let output_width = ((crop_width as f64 * scale).round() as usize).max(1);
+    let output_height = ((crop_height as f64 * scale).round() as usize).max(1);
+    write!(writer, "P6\n{output_width} {output_height}\n255\n")?;
 
-impl Crop {
-    fn parse(value: &str) -> Result<Self> {
-        let mut numbers = value.split(',').map(str::parse::<f64>);
-        let mut next = || {
-            numbers
-                .next()
-                .context("expected X,Y,W,H")?
-                .context("expected a number in X,Y,W,H")
-        };
-        let (x, y, width, height) = (next()?, next()?, next()?, next()?);
-        ensure!(
-            numbers.next().is_none()
-                && (0.0..1.0).contains(&x)
-                && (0.0..1.0).contains(&y)
-                && width > 0.0
-                && height > 0.0
-                && x + width <= 1.0 + f64::EPSILON
-                && y + height <= 1.0 + f64::EPSILON,
-            "crop must be a non-empty rectangle inside the unit square"
-        );
-        Ok(Self {
-            x,
-            y,
-            width,
-            height,
-        })
-    }
-
-    fn write_ppm(
-        &self,
-        writer: &mut impl Write,
-        pixels: &[u8],
-        width: usize,
-        height: usize,
-        limit: (u32, u32),
-    ) -> io::Result<()> {
-        let axis = |start: f64, span: f64, dimension: usize| {
-            let start_px = ((start * dimension as f64).round() as usize).min(dimension - 1);
-            let end_px = (((start + span) * dimension as f64).round() as usize)
-                .clamp(start_px + 1, dimension);
-            (start_px, end_px - start_px)
-        };
-        let (x, crop_width) = axis(self.x, self.width, width);
-        let (y, crop_height) = axis(self.y, self.height, height);
-        let scale = (limit.0 as f64 / crop_width as f64)
-            .min(limit.1 as f64 / crop_height as f64)
-            .min(1.0);
-        let output_width = ((crop_width as f64 * scale).round() as usize).max(1);
-        let output_height = ((crop_height as f64 * scale).round() as usize).max(1);
-        write!(writer, "P6\n{output_width} {output_height}\n255\n")?;
-
-        let mut row = vec![0; output_width * 3];
-        for dest_y in 0..output_height {
-            let src_y = y + (2 * dest_y + 1) * crop_height / (2 * output_height);
-            for (dest_x, rgb) in row.chunks_exact_mut(3).enumerate() {
-                let src_x = x + (2 * dest_x + 1) * crop_width / (2 * output_width);
-                let offset = (src_y * width + src_x) * 4;
-                // wl_shm XRGB8888 and ARGB8888 both store little-endian B, G, R, X/A.
-                rgb.copy_from_slice(&[pixels[offset + 2], pixels[offset + 1], pixels[offset]]);
-            }
-            writer.write_all(&row)?;
+    let mut row = vec![0; output_width * 3];
+    for dest_y in 0..output_height {
+        let src_y = y + (2 * dest_y + 1) * crop_height / (2 * output_height);
+        for (dest_x, rgb) in row.chunks_exact_mut(3).enumerate() {
+            let src_x = x + (2 * dest_x + 1) * crop_width / (2 * output_width);
+            let offset = (src_y * width + src_x) * 4;
+            // wl_shm XRGB8888 and ARGB8888 both store little-endian B, G, R, X/A.
+            rgb.copy_from_slice(&[pixels[offset + 2], pixels[offset + 1], pixels[offset]]);
         }
-        Ok(())
+        writer.write_all(&row)?;
     }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -508,10 +473,8 @@ mod tests {
             20, 21, 0, 22, 23, 24, 0,
         ];
         let mut ppm = Vec::new();
-        Crop::parse("0.5,0,0.5,1")
-            .unwrap()
-            .write_ppm(&mut ppm, &pixels, 4, 2, (1, 1))
-            .unwrap();
+        let crop = NormalizedCrop::parse("0.5,0,0.5,1").unwrap();
+        write_crop_ppm(crop, &mut ppm, &pixels, 4, 2, (1, 1)).unwrap();
         assert_eq!(ppm, b"P6\n1 1\n255\n\x18\x17\x16");
     }
 
@@ -524,7 +487,7 @@ mod tests {
             "0.9,0,0.2,1",
             "0,0,1,1,1",
         ] {
-            assert!(Crop::parse(value).is_err(), "{value}");
+            assert!(NormalizedCrop::parse(value).is_err(), "{value}");
         }
     }
 }

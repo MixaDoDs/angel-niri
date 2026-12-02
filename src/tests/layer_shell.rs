@@ -538,3 +538,110 @@ fn focus_on_type_in_overview() {
     key released: 16
     ");
 }
+
+#[test]
+fn live_crop_hits_minimized_source_but_its_frame_and_cover_keep_their_own_input() {
+    use smithay::backend::input::ButtonState;
+    use smithay::input::pointer::ButtonEvent;
+    use smithay::utils::{Point, SERIAL_COUNTER};
+
+    use crate::niri::PointerVisibility;
+    use crate::render_helpers::RenderTarget;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1000, 800));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let client_surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&client_surface);
+    window.attach_new_buffer();
+    window.set_size(160, 80);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    let (_, mapped) = f.niri().layout.windows().next().unwrap();
+    let window = mapped.window.clone();
+    let window_id = mapped.id().get();
+    let source = window.toplevel().unwrap().wl_surface().clone();
+    assert!(f.niri().layout.minimize_window(&window));
+    f.niri_complete_animations();
+
+    let make_overlay = |f: &mut Fixture, namespace| {
+        let layer = f.client(id).create_layer(None, Layer::Overlay, namespace);
+        let surface = layer.surface.clone();
+        layer.set_configure_props(LayerConfigureProps {
+            anchor: Some(Anchor::Left | Anchor::Top),
+            size: Some((120, 100)),
+            ..Default::default()
+        });
+        layer.commit();
+        f.roundtrip(id);
+        let layer = f.client(id).layer(&surface);
+        layer.attach_new_buffer();
+        layer.set_size(120, 100);
+        layer.ack_last_and_commit();
+        f.double_roundtrip(id);
+    };
+    let namespace = "angelos-live-crop-test";
+    make_overlay(&mut f, namespace);
+    assert!(f
+        .niri()
+        .hide_live_crop_layer(namespace, RenderTarget::Screencast));
+
+    let register = |f: &mut Fixture, show_in_cast| {
+        f.niri_state().set_live_crop(
+            namespace.to_owned(),
+            window_id,
+            Some("0.25,0.25,0.5,0.5"),
+            Some("10,20,40,20"),
+            show_in_cast,
+        );
+    };
+    register(&mut f, false);
+    assert!(f
+        .niri()
+        .hide_live_crop_layer(namespace, RenderTarget::Screencast));
+    assert!(!f
+        .niri()
+        .hide_live_crop_layer(namespace, RenderTarget::Output));
+    register(&mut f, true);
+    assert!(!f
+        .niri()
+        .hide_live_crop_layer(namespace, RenderTarget::Screencast));
+
+    let center = Point::from((30., 30.));
+    let contents = f.niri().pointer_contents_under(center);
+    let (focused, origin) = contents.surface.unwrap();
+    assert_eq!(focused, source);
+    assert_eq!(center - origin, Point::from((80., 40.)));
+    let header = f.niri().pointer_contents_under((30., 15.).into());
+    let header_surface = header.layer.unwrap().wl_surface().clone();
+    assert_eq!(header.surface.unwrap().0, header_surface);
+
+    let mouse = f.niri().seat.get_pointer().unwrap();
+    let state = f.niri_state();
+    state.niri.pointer_visibility = PointerVisibility::Visible;
+    state.move_cursor(center);
+    let button = |state| ButtonEvent {
+        button: 0x110,
+        state,
+        serial: SERIAL_COUNTER.next_serial(),
+        time: InputTime::now(),
+    };
+    mouse.button(state, &button(ButtonState::Pressed));
+    state.move_cursor((100., 60.).into());
+    assert_eq!(mouse.current_focus(), Some(source));
+    mouse.button(state, &button(ButtonState::Released));
+    assert_eq!(mouse.current_focus(), Some(header_surface));
+
+    make_overlay(&mut f, "higher-overlay");
+    let contents = f.niri().pointer_contents_under(center);
+    assert_eq!(contents.layer.unwrap().namespace(), "higher-overlay");
+    assert!(contents.live_crop.is_none());
+    f.niri_state()
+        .set_live_crop(namespace.to_owned(), 0, None, None, false);
+    assert!(f
+        .niri()
+        .hide_live_crop_layer(namespace, RenderTarget::Screencast));
+}

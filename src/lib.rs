@@ -28,6 +28,7 @@ pub mod input;
 pub mod ipc;
 pub mod layer;
 pub mod layout;
+pub mod live_crop;
 pub mod minimize;
 pub mod niri;
 pub mod pixel_corners;

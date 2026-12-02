@@ -334,6 +334,9 @@ pub enum Action {
     #[knuffel(skip)]
     MoveWindowWithPointer(Option<u64>),
     #[knuffel(skip)]
+    SetLiveCrop(String, u64, Option<String>, Option<String>, bool),
+    ToggleLiveCropPointer,
+    #[knuffel(skip)]
     RequestWindowMenu(Option<u64>),
     #[knuffel(skip)]
     SetCastOnlyLayer(String, bool),
@@ -841,6 +844,14 @@ impl From<niri_ipc::Action> for Action {
                 sticky,
             } => Self::SetWindowFlags(id, shaded, on_top, sticky),
             niri_ipc::Action::MoveWindowWithPointer { id } => Self::MoveWindowWithPointer(id),
+            niri_ipc::Action::SetLiveCrop {
+                namespace,
+                window_id,
+                crop,
+                content,
+                show_in_cast,
+            } => Self::SetLiveCrop(namespace, window_id, crop, content, show_in_cast),
+            niri_ipc::Action::ToggleLiveCropPointer {} => Self::ToggleLiveCropPointer,
             niri_ipc::Action::SetWindowOpacity { id, opacity } => {
                 Self::SetWindowOpacity(id, opacity)
             }

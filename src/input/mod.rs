@@ -923,8 +923,10 @@ impl State {
             return;
         }
 
-        if let Some(touch) = self.niri.seat.get_touch() {
-            touch.cancel(self);
+        if !matches!(&action, Action::SetLiveCrop(..) | Action::ToggleLiveCropPointer) {
+            if let Some(touch) = self.niri.seat.get_touch() {
+                touch.cancel(self);
+            }
         }
 
         match action {
@@ -1245,6 +1247,16 @@ impl State {
             Action::SetWindowFlags(id, shaded, on_top, sticky) => {
                 self.set_window_flags(id, shaded, on_top, sticky);
             }
+            Action::SetLiveCrop(namespace, id, crop, content, show_in_cast) => {
+                self.set_live_crop(
+                    namespace,
+                    id,
+                    crop.as_deref(),
+                    content.as_deref(),
+                    show_in_cast,
+                );
+            }
+            Action::ToggleLiveCropPointer => self.toggle_live_crop_pointer(),
             Action::MoveWindowWithPointer(id) => {
                 self.move_window_with_pointer(id);
             }
@@ -3241,7 +3253,15 @@ impl State {
         //
         // FIXME: ideally this should use the pointer focus with up-to-date global location.
         let mut pointer_confined = None;
-        if let Some(under) = &self.niri.pointer_contents.surface {
+        let constraints_enabled = self.niri.live_crop_pointer_release.is_none()
+            && self.niri.pointer_contents.live_crop.is_none();
+        if let Some(under) = self
+            .niri
+            .pointer_contents
+            .surface
+            .as_ref()
+            .filter(|_| constraints_enabled)
+        {
             // No need to check if the pointer focus surface matches, because here we're checking
             // for an already-active constraint, and the constraint is deactivated when the focused
             // surface changes.
@@ -3379,7 +3399,7 @@ impl State {
             }
         }
 
-        let under = self.niri.contents_under(new_pos);
+        let under = self.niri.pointer_contents_under(new_pos);
 
         // Handle confined pointer.
         if let Some((focus_surface, region)) = pointer_confined {
@@ -3418,7 +3438,7 @@ impl State {
         if !pointer.is_grabbed() {
             self.niri.handle_focus_follows_mouse(pos, &under);
         }
-        self.stacking_frame_hover(new_pos);
+        self.stacking_frame_hover(new_pos, under.is_live_crop_layer());
 
         self.niri.pointer_contents.clone_from(&under);
 
@@ -3432,12 +3452,16 @@ impl State {
             },
         );
 
+        let crop = under.live_crop.as_ref().filter(|_| !pointer.is_grabbed());
+        let scale_delta = |delta| crop.map_or(delta, |crop| crop.scale_delta(delta));
+        let delta = scale_delta(event.delta());
+        let delta_unaccel = scale_delta(event.delta_unaccel());
         pointer.relative_motion(
             self,
             under.surface,
             &RelativeMotionEvent {
-                delta: event.delta(),
-                delta_unaccel: event.delta_unaccel(),
+                delta,
+                delta_unaccel,
                 time: event.time(),
             },
         );
@@ -3517,13 +3541,13 @@ impl State {
             }
         }
 
-        let under = self.niri.contents_under(pos);
+        let under = self.niri.pointer_contents_under(pos);
 
         if !pointer.is_grabbed() {
             let prev_location = pointer.current_location();
             self.niri.handle_focus_follows_mouse(prev_location, &under);
         }
-        self.stacking_frame_hover(pos);
+        self.stacking_frame_hover(pos, under.is_live_crop_layer());
 
         self.niri.pointer_contents.clone_from(&under);
 
@@ -3639,7 +3663,9 @@ impl State {
         if ButtonState::Pressed == button_state {
             self.niri.cancel_interrupted_release_binds();
 
-            if self.niri.contents_under(pointer.current_location()).window.is_none() {
+            let under = self.niri.pointer_contents_under(pointer.current_location());
+            let over_live_crop = under.is_live_crop_layer();
+            if under.window.is_none() && under.live_crop.is_none() {
                 self.niri.last_press_off_windows = Some(get_monotonic_time());
             }
 
@@ -3702,7 +3728,11 @@ impl State {
 
             let is_overview_open = self.niri.layout.is_overview_open();
 
-            if is_overview_open && !pointer.is_grabbed() && button == Some(MouseButton::Right) {
+            if !over_live_crop
+                && is_overview_open
+                && !pointer.is_grabbed()
+                && button == Some(MouseButton::Right)
+            {
                 if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
                     let ws_id = ws.id();
                     let ws_idx = self.niri.layout.find_workspace_by_id(ws_id).unwrap().0;
@@ -3731,6 +3761,7 @@ impl State {
             }
 
             if button == Some(MouseButton::Middle)
+                && !over_live_crop
                 && !pointer.is_grabbed()
                 && mod_down
                 && !self.niri.is_locked()
@@ -3774,11 +3805,12 @@ impl State {
             }
 
             // angel-niri (stacking.rs): a window's title bar and edges while stacking.
-            if !mod_down {
+            if !mod_down && !over_live_crop {
                 self.stacking_frame_press(button, button_code, serial);
             }
 
-            if let Some(mapped) = self.niri.window_under_cursor() {
+            // Leave layout and keyboard focus alone while clicking the overlay.
+            if let Some(mapped) = self.niri.window_under_cursor().filter(|_| !over_live_crop) {
                 let window = mapped.window.clone();
 
                 // Check if we need to start an interactive move.
@@ -3890,7 +3922,7 @@ impl State {
 
                 // FIXME: granular.
                 self.niri.queue_redraw_all();
-            } else if let Some((output, ws)) = is_overview_open
+            } else if let Some((output, ws)) = (is_overview_open && !over_live_crop)
                 .then(|| self.niri.workspace_under_cursor(false))
                 .flatten()
             {
@@ -3901,7 +3933,7 @@ impl State {
 
                 // FIXME: granular.
                 self.niri.queue_redraw_all();
-            } else if let Some(output) = self.niri.output_under_cursor() {
+            } else if let Some(output) = self.niri.output_under_cursor().filter(|_| !over_live_crop) {
                 self.niri.layout.focus_output(&output);
 
                 // FIXME: granular.
@@ -4000,15 +4032,17 @@ impl State {
         //
         // Recompute rather than using self.niri.pointer_contents in order to take into account
         // making the pointer visible and unsetting the tablet cursor location.
-        let should_handle_in_overview = self
-            .niri
-            .contents_under(pointer.current_location())
-            .overview;
+        let under = self.niri.contents_under(pointer.current_location());
+        let should_handle_in_overview = under.overview;
 
         let is_mru_open = self.niri.window_mru_ui.is_open();
 
         // angel-niri (desk_flags.rs): the plain wheel over a title bar shades the window
-        if source == AxisSource::Wheel && !should_handle_in_overview && !is_mru_open {
+        if source == AxisSource::Wheel
+            && !under.is_live_crop_layer()
+            && !should_handle_in_overview
+            && !is_mru_open
+        {
             let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
             let plain = !(mods.ctrl || mods.alt || mods.shift || mods.logo);
             if plain && self.stacking_frame_wheel(vertical_amount) {
@@ -5904,6 +5938,7 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::SwitchLayout(_)
             | Action::ToggleKeyboardShortcutsInhibit
             | Action::ToggleTouchpad
+            | Action::SetLiveCrop(..)
     )
 }
 

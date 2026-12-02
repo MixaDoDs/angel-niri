@@ -59,6 +59,16 @@ impl WlrLayerShellHandler for State {
             }) {
             map.unmap_layer(&layer);
             self.niri.mapped_layer_surfaces.remove(&layer);
+            let namespace = layer.namespace();
+            if crate::live_crop::is_live_crop(namespace)
+                && !self
+                    .niri
+                    .mapped_layer_surfaces
+                    .keys()
+                    .any(|layer| layer.namespace() == namespace)
+            {
+                self.niri.live_crops.remove(namespace);
+            }
             Some(output)
         } else {
             None

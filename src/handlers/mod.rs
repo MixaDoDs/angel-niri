@@ -122,7 +122,7 @@ impl SeatHandler for State {
         &mut self,
         start_data: pointer::GrabStartData<Self>,
     ) -> impl pointer::PointerGrab<Self> {
-        ClickGrab::new(start_data)
+        ClickGrab::new(start_data, self.niri.pointer_contents.live_crop.clone())
     }
 }
 
@@ -152,6 +152,10 @@ impl PointerConstraintsHandler for State {
         pointer: &PointerHandle<Self>,
         location: Point<f64, Logical>,
     ) {
+        if self.niri.live_crop_pointer_release.is_some() || self.niri.pointer_contents.live_crop.is_some() {
+            return;
+        }
+
         let is_constraint_active = with_pointer_constraint(surface, pointer, |constraint| {
             constraint.is_some_and(|c| c.is_active())
         });

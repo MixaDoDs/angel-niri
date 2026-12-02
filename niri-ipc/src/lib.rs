@@ -912,6 +912,29 @@ pub enum Action {
         #[serde(default)]
         id: Option<u64>,
     },
+    /// Register the input geometry and screencast visibility of a live window crop.
+    SetLiveCrop {
+        /// The overlay layer-shell namespace, starting with angelos-live-crop-.
+        #[cfg_attr(feature = "clap", arg(long))]
+        namespace: String,
+        /// Source window id. Use 0 to remove the registration.
+        #[cfg_attr(feature = "clap", arg(long))]
+        window_id: u64,
+        /// X,Y,W,H normalized to the window capture buffer.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        crop: Option<String>,
+        /// X,Y,W,H of the preview in layer-local logical pixels.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        content: Option<String>,
+        /// Include the overlay in portal screencasts.
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = false))]
+        #[serde(default)]
+        show_in_cast: bool,
+    },
+    /// Toggle pointer release from a game while live crops are available.
+    ToggleLiveCropPointer {},
     /// Make a window see-through, over its window rules' opacity (angel-niri: the shell's mini
     /// island); none or 1 gives the rules' back. Full screen it shows whole, as with the rule.
     #[cfg_attr(feature = "clap", clap(about = "Set a window's opacity over its rules"))]

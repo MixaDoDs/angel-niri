@@ -691,12 +691,12 @@ impl State {
 
     /// The pointer moved to `pos` (before the seat knows it): over a titled window's edge it shows
     /// the resize arrow for it.
-    pub fn stacking_frame_hover(&mut self, pos: Point<f64, Logical>) {
+    pub fn stacking_frame_hover(&mut self, pos: Point<f64, Logical>, over_live_crop: bool) {
         let pointer = self.niri.seat.get_pointer().unwrap();
         if pointer.is_grabbed() {
             return;
         }
-        let under = on()
+        let under = (on() && !over_live_crop)
             .then(|| {
                 let (output, pos) = self.niri.output_under(pos)?;
                 let output = output.clone();

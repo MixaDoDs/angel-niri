@@ -493,6 +493,24 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
 }
 
 fn validate_action(action: &Action) -> Result<(), String> {
+    if let Action::SetLiveCrop {
+        namespace,
+        window_id,
+        crop,
+        content,
+        show_in_cast,
+    } = action
+    {
+        crate::live_crop::LiveCrop::parse(
+            namespace,
+            *window_id,
+            crop.as_deref(),
+            content.as_deref(),
+            *show_in_cast,
+        )
+        .map_err(|err| err.to_string())?;
+    }
+
     if let Action::Screenshot { path, .. }
     | Action::ScreenshotScreen { path, .. }
     | Action::ScreenshotWindow { path, .. }

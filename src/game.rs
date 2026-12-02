@@ -57,6 +57,9 @@ impl Niri {
     /// The game's output while the fullscreen window on top of it has the focus: the pointer
     /// stays there.
     pub fn pointer_lock_geometry(&self) -> Option<Rectangle<i32, Logical>> {
+        if self.live_crop_pointer_release.is_some() {
+            return None;
+        }
         let name = self.pointer_lock_output.as_deref()?;
         let output = self.global_space.outputs().find(|o| o.name() == name)?;
         let game = self
