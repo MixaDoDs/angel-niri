@@ -4056,9 +4056,10 @@ impl<W: LayoutElement> Layout<W> {
             self.fullscreen_onto_own_workspace(id);
         }
 
+        let mut restore_maximized = false;
         for ws in self.workspaces_mut() {
             if ws.has_window(id) {
-                ws.set_fullscreen(id, is_fullscreen);
+                restore_maximized = ws.set_fullscreen(id, is_fullscreen);
                 break;
             }
         }
@@ -4068,6 +4069,10 @@ impl<W: LayoutElement> Layout<W> {
                 let (_, from) = self.fullscreen_from.remove(idx);
                 self.back_from_own_workspace(id, from);
             }
+        }
+
+        if restore_maximized {
+            self.set_floating_snap(id, Some(crate::stacking::Snap::Maximized));
         }
     }
 

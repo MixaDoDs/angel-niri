@@ -1,4 +1,5 @@
 use smithay::desktop::Window;
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
 use smithay::utils::Point;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -347,6 +348,81 @@ fn stacking_fullscreen_gets_its_own_workspace() {
     let (idx, active, _) = ws_of(&mut f, &b);
     assert_eq!((idx, active), (Some(0), 0), "not back where it was");
     assert_eq!(floating(&mut f).len(), 2, "not floating again");
+}
+
+#[test]
+fn stacking_maximize_during_fullscreen_restores_to_floating() {
+    let config = niri_config::Config {
+        prefer_no_csd: true,
+        ..Default::default()
+    };
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    let _other = open(&mut f, id, 300, 200);
+    let manager = f.client(id).state.decoration_manager.clone().unwrap();
+    let client = f.client(id).create_window();
+    let decoration = manager.get_toplevel_decoration(&client.xdg_toplevel, &client.qh, ());
+    decoration.set_mode(Mode::ServerSide);
+    let surface = client.surface.clone();
+    client.commit();
+    f.roundtrip(id);
+    let client = f.client(id).window(&surface);
+    client.attach_new_buffer();
+    client.set_size(300, 200);
+    client.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let window = floating(&mut f)[0].clone();
+    let original_workspace = f.niri().layout.active_workspace().unwrap().id();
+    let title_height = crate::stacking_title::TITLE_HEIGHT as u16;
+
+    f.client(id).window(&surface).set_fullscreen(None);
+    f.double_roundtrip(id);
+    let client = f.client(id).window(&surface);
+    client.set_size(1920, 1080);
+    client.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+    assert!(columns(&mut f).iter().any(|column| column.contains(&window)));
+
+    f.client(id).window(&surface).format_recent_configures();
+    f.client(id).window(&surface).unset_fullscreen();
+    f.double_roundtrip(id);
+    assert!(floating(&mut f).contains(&window));
+    let ws = f.niri().layout.active_workspace().unwrap();
+    assert_eq!(ws.id(), original_workspace);
+    assert_eq!(
+        ws.floating().snap(&window),
+        Some(crate::stacking::Snap::Maximized)
+    );
+
+    let height = 1080 - title_height;
+    let client = f.client(id).window(&surface);
+    let configure = client.recent_configures().last().unwrap();
+    assert_eq!(configure.size, (1920, i32::from(height)));
+    client.set_size(1920, height);
+    client.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+
+    let ws = f.niri().layout.active_workspace().unwrap();
+    let (tile, pos) = ws.floating().tiles_with_offsets().next().unwrap();
+    assert!(tile.is_titled());
+    assert_eq!((pos.x, pos.y), (0., 0.));
+    assert_eq!(tile.tile_size().h, 1080.);
+    assert_eq!(
+        tile.frame_part(Point::from((960., 12.))),
+        Some(crate::stacking_title::FramePart::Title)
+    );
+
+    f.client(id).window(&surface).unset_maximized();
+    f.double_roundtrip(id);
+    let client = f.client(id).window(&surface);
+    assert_eq!(client.recent_configures().last().unwrap().size, (300, 200));
 }
 
 // on and off, the windows of the second workspace stay there and the monitor stays on it, as

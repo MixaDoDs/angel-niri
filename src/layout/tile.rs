@@ -1209,6 +1209,14 @@ impl<W: LayoutElement> Tile<W> {
         }
     }
 
+    pub(super) fn normal_title_height(&self) -> f64 {
+        if self.titled_when(SizingMode::Normal) {
+            TITLE_HEIGHT
+        } else {
+            0.
+        }
+    }
+
     /// angel-niri (stacking_title.rs): the part of its frame at `point` (as for `hit()`): the
     /// title bar, a button, an edge to resize by.
     pub fn frame_part(&self, point: Point<f64, Logical>) -> Option<FramePart> {
@@ -1484,7 +1492,7 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
-        let size = size + self.title_height();
+        let size = size + self.normal_title_height();
         if self.border.is_off() {
             size
         } else {
@@ -1501,7 +1509,7 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
-        let size = size - self.title_height();
+        let size = size - self.normal_title_height();
         if self.border.is_off() {
             size
         } else {

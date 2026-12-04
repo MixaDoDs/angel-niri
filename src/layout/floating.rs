@@ -93,7 +93,8 @@ fn snap_rect<W: LayoutElement>(
     snap: Snap,
     area: Rectangle<f64, Logical>,
 ) -> Rectangle<f64, Logical> {
-    let room = crate::stacking::top_room(output, view_w, tile.is_titled(), snap.rect(area, 0.));
+    let titled = tile.normal_title_height() > 0.;
+    let room = crate::stacking::top_room(output, view_w, titled, snap.rect(area, 0.));
     snap.rect(area, room)
 }
 
@@ -601,7 +602,23 @@ impl<W: LayoutElement> FloatingSpace<W> {
         let rect = match snap {
             Some(snap) => {
                 if data.snap.is_none() {
-                    self.data[idx].unsnapped = Some(Rectangle::new(data.logical_pos, data.size));
+                    let tile = &self.tiles[idx];
+                    let size = if tile.window().sizing_mode().is_fullscreen() {
+                        // The client may still display its fullscreen buffer. Save the normal
+                        // size from the pending return to floating.
+                        tile.window()
+                            .expected_size()
+                            .map(|size| {
+                                Size::from((
+                                    tile.tile_width_for_window_width(f64::from(size.w)),
+                                    tile.tile_height_for_window_height(f64::from(size.h)),
+                                ))
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        data.size
+                    };
+                    self.data[idx].unsnapped = Some(Rectangle::new(data.logical_pos, size));
                 }
                 let output = self.output_name.as_deref();
                 snap_rect(
@@ -640,7 +657,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
         let room = Snap::Maximized.rect(area, 0.);
         let output = self.output_name.as_deref();
         let tile = &self.tiles[idx];
-        let room = crate::stacking::top_room(output, self.view_size.w, tile.is_titled(), room);
+        let titled = tile.normal_title_height() > 0.;
+        let room = crate::stacking::top_room(output, self.view_size.w, titled, room);
         let id = tile.window().id().clone();
         self.snapped
             .push((id, snap, Snap::Maximized.rect(area, room)));
