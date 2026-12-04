@@ -592,6 +592,28 @@ impl<W: LayoutElement> FloatingSpace<W> {
         self.idx_of(id).and_then(|idx| self.data[idx].snap)
     }
 
+    pub(super) fn maximize_after_fullscreen(&mut self, id: &W::Id) {
+        let Some(idx) = self.idx_of(id) else {
+            return;
+        };
+        let tile = &self.tiles[idx];
+        let data = &mut self.data[idx];
+        // The last committed buffer can still be fullscreen. Use the saved floating geometry.
+        let size = tile
+            .floating_window_size
+            .or_else(|| tile.window().expected_size())
+            .map(|size| {
+                Size::from((
+                    tile.tile_width_for_window_width(f64::from(size.w)),
+                    tile.tile_height_for_window_height(f64::from(size.h)),
+                ))
+            })
+            .unwrap_or_default();
+        let pos = Data::scale_by_working_area(data.working_area, data.pos);
+        data.unsnapped = Some(Rectangle::new(pos, size));
+        self.set_snap(id, Some(Snap::Maximized), true);
+    }
+
     /// angel-niri (stacking.rs): snaps the window to a part of the working area (it fills it),
     /// or, with `None`, gives it back the place and size it had before it snapped.
     pub fn set_snap(&mut self, id: &W::Id, snap: Option<Snap>, animate: bool) {
@@ -601,24 +623,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
         let data = self.data[idx];
         let rect = match snap {
             Some(snap) => {
-                if data.snap.is_none() {
-                    let tile = &self.tiles[idx];
-                    let size = if tile.window().sizing_mode().is_fullscreen() {
-                        // The client may still display its fullscreen buffer. Save the normal
-                        // size from the pending return to floating.
-                        tile.window()
-                            .expected_size()
-                            .map(|size| {
-                                Size::from((
-                                    tile.tile_width_for_window_width(f64::from(size.w)),
-                                    tile.tile_height_for_window_height(f64::from(size.h)),
-                                ))
-                            })
-                            .unwrap_or_default()
-                    } else {
-                        data.size
-                    };
-                    self.data[idx].unsnapped = Some(Rectangle::new(data.logical_pos, size));
+                if data.unsnapped.is_none() {
+                    self.data[idx].unsnapped = Some(Rectangle::new(data.logical_pos, data.size));
                 }
                 let output = self.output_name.as_deref();
                 snap_rect(

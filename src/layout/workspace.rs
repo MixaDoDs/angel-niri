@@ -1344,8 +1344,7 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.expand_column_to_available_width();
     }
 
-    /// Returns whether to snap the restored floating window once it's back on its workspace.
-    pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) -> bool {
+    pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) {
         let mut restore_to_floating = false;
         if self.floating.has_window(window) {
             if is_fullscreen {
@@ -1354,7 +1353,7 @@ impl<W: LayoutElement> Workspace<W> {
             } else {
                 // Floating windows are never fullscreen, so this is an unfullscreen request for an
                 // already unfullscreen window.
-                return false;
+                return;
             }
         } else if !is_fullscreen {
             // The window is in the scrolling layout and we're requesting an unfullscreen. If it is
@@ -1366,9 +1365,8 @@ impl<W: LayoutElement> Workspace<W> {
                 .find(|col| col.contains(window))
                 .unwrap();
 
-            // Desktop maximizes in the floating layer, after the window returns to its workspace.
-            let maximized = col.is_pending_maximized();
-            if col.is_pending_fullscreen() && (!maximized || crate::stacking::on()) {
+            // When going from fullscreen to maximized, don't consider restore_to_floating yet.
+            if col.is_pending_fullscreen() && !col.is_pending_maximized() {
                 let (tile, _) = col
                     .tiles()
                     .find(|(tile, _)| tile.window().id() == window)
@@ -1377,7 +1375,7 @@ impl<W: LayoutElement> Workspace<W> {
                     // Unfullscreen and float in one call so it has a chance to notice and request a
                     // (0, 0) size, rather than the scrolling column size.
                     self.toggle_window_floating(Some(window));
-                    return maximized;
+                    return;
                 }
             }
         }
@@ -1400,7 +1398,27 @@ impl<W: LayoutElement> Workspace<W> {
         if was_normal && !tile.window().pending_sizing_mode().is_normal() {
             tile.restore_to_floating = restore_to_floating;
         }
-        false
+    }
+
+    /// Let fullscreen end in the floating layer. The layout snaps the window to maximized
+    /// after moving it back to its original workspace.
+    pub(super) fn take_maximized_after_fullscreen(&mut self, window: &W::Id) -> bool {
+        let restore = self.scrolling.columns().any(|col| {
+            col.is_pending_fullscreen()
+                && col.is_pending_maximized()
+                && col.tiles().nth(1).is_none()
+                && col
+                    .tiles()
+                    .any(|(tile, _)| tile.window().id() == window && tile.restore_to_floating)
+        });
+        if restore {
+            self.scrolling.set_maximized(window, false);
+        }
+        restore
+    }
+
+    pub(super) fn maximize_after_fullscreen(&mut self, window: &W::Id) {
+        self.floating.maximize_after_fullscreen(window);
     }
 
     pub fn toggle_fullscreen(&mut self, window: &W::Id) {

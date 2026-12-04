@@ -352,6 +352,15 @@ fn stacking_fullscreen_gets_its_own_workspace() {
 
 #[test]
 fn stacking_maximize_during_fullscreen_restores_to_floating() {
+    check_stacking_maximize_during_fullscreen((300, 200));
+}
+
+#[test]
+fn stacking_maximize_during_fullscreen_remembers_output_sized_window() {
+    check_stacking_maximize_during_fullscreen((1920, 1080));
+}
+
+fn check_stacking_maximize_during_fullscreen(original_size: (u16, u16)) {
     let config = niri_config::Config {
         prefer_no_csd: true,
         ..Default::default()
@@ -370,7 +379,7 @@ fn stacking_maximize_during_fullscreen_restores_to_floating() {
     f.roundtrip(id);
     let client = f.client(id).window(&surface);
     client.attach_new_buffer();
-    client.set_size(300, 200);
+    client.set_size(original_size.0, original_size.1);
     client.ack_last_and_commit();
     f.double_roundtrip(id);
 
@@ -387,7 +396,9 @@ fn stacking_maximize_during_fullscreen_restores_to_floating() {
 
     f.client(id).window(&surface).set_maximized();
     f.double_roundtrip(id);
-    assert!(columns(&mut f).iter().any(|column| column.contains(&window)));
+    assert!(columns(&mut f)
+        .iter()
+        .any(|column| column.contains(&window)));
 
     f.client(id).window(&surface).format_recent_configures();
     f.client(id).window(&surface).unset_fullscreen();
@@ -422,7 +433,31 @@ fn stacking_maximize_during_fullscreen_restores_to_floating() {
     f.client(id).window(&surface).unset_maximized();
     f.double_roundtrip(id);
     let client = f.client(id).window(&surface);
-    assert_eq!(client.recent_configures().last().unwrap().size, (300, 200));
+    assert_eq!(
+        client.recent_configures().last().unwrap().size,
+        (i32::from(original_size.0), i32::from(original_size.1))
+    );
+}
+
+#[test]
+fn stacking_windowed_fullscreen_keeps_maximized_size() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    let (window, surface) = open_surface(&mut f, id, 300, 200);
+
+    f.niri().layout.set_fullscreen(&window, true);
+    f.niri().layout.set_maximized(&window, true);
+    f.niri().layout.set_windowed_fullscreen(&window, true);
+    f.double_roundtrip(id);
+
+    assert_eq!(columns(&mut f), [vec![window]]);
+    let client = f.client(id).window(&surface);
+    assert_eq!(
+        client.recent_configures().last().unwrap().size,
+        (1920, 1080)
+    );
 }
 
 // on and off, the windows of the second workspace stay there and the monitor stays on it, as
