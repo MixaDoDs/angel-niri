@@ -525,7 +525,8 @@ pub enum Action {
         /// Look of the title bars: `win98` (the pixel bars: three round buttons on the left, the
         /// icon and title in the middle), `light` (the same for a light theme: the inactive bars
         /// pale) or `mac` (Mac colours on a light grey bar, drawn smooth: round lights, round top
-        /// corners). Kept as it was if not given.
+        /// corners). `desktop10-light` and `desktop10-dark` use smooth title text and glyph buttons.
+        /// Kept as it was if not given.
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         title_style: Option<String>,
@@ -562,6 +563,19 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         button_look: Option<String>,
+        /// Gather unnamed workspaces into the first workspace when entering stacking (default true).
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
+        gather: bool,
+    },
+    /// Apply a desktop stacking shortcut to the focused or specified window (angel-niri).
+    StackingArrow {
+        /// The direction of the arrow.
+        direction: StackingDirection,
+        /// Id of the window; the focused one if not given.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        id: Option<u64>,
     },
     /// Open pinned programs where they are pinned (angel-niri).
     ///
@@ -1004,14 +1018,18 @@ pub enum Action {
         clap(about = "Show the desktop (windows part to the sides)")
     )]
     ShowDesktop {
-        /// Name of the output; the focused one if not given.
+        /// Name of the output; the focused one if not given, or all outputs with `full`.
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         output: Option<String>,
-        /// The key that parted them is let go: back if it was held.
+        /// The key that parted them is let go: back if it was held. Applies to the parting mode.
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         release: bool,
+        /// Hide the windows completely. With no output, toggle all active outputs together.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        full: bool,
     },
     /// Snap a floating window to a part of its output's working area, or back (angel-niri).
     ///
@@ -2283,6 +2301,22 @@ pub struct LogicalOutput {
     pub scale: f64,
     /// Transform.
     pub transform: Transform,
+}
+
+/// The direction of a stacking shortcut (angel-niri).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum StackingDirection {
+    /// Left arrow.
+    Left,
+    /// Right arrow.
+    Right,
+    /// Up arrow.
+    Up,
+    /// Down arrow.
+    Down,
 }
 
 /// A part of an output's working area a floating window can fill while stacking (angel-niri).

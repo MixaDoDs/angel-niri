@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use niri_config::Color;
 use niri_ipc::Event;
+pub use niri_ipc::StackingDirection as Arrow;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::backend::input::MouseButton;
 use smithay::backend::renderer::element::Kind;
@@ -31,6 +32,7 @@ use smithay::wayland::shell::xdg::ToplevelSurface;
 use crate::input::move_grab::MoveGrab;
 use crate::input::resize_grab::ResizeGrab;
 use crate::input::{AnyStartData, DOUBLE_CLICK_TIME};
+use crate::layout::LayoutElement;
 use crate::niri::State;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::stacking_title::FramePart;
@@ -167,15 +169,6 @@ impl From<Snap> for niri_ipc::SnapZone {
     }
 }
 
-/// An arrow key with Mod.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arrow {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
 /// What Mod+arrow does to a window snapped to `snap` (or not), like Windows' Win+arrows: to a
 /// side, half the screen (back from the other side); up, a half becomes a quarter, a quarter a
 /// half, a free window maximizes; down the other way, a free window minimizes (`None`).
@@ -206,6 +199,14 @@ pub fn arrow(snap: Option<Snap>, arrow: Arrow) -> Option<Option<Snap>> {
         (Arrow::Down, _) => snap,
     };
     Some(to)
+}
+
+fn desktop10_arrow(snap: Option<Snap>, key: Arrow) -> Option<Option<Snap>> {
+    match key {
+        Arrow::Left => Some(Some(Snap::Left)),
+        Arrow::Right => Some(Some(Snap::Right)),
+        _ => arrow(snap, key),
+    }
 }
 
 /// How near the top of its output a dragged window's pointer is in the shell's snap bar (the Snap
@@ -669,19 +670,37 @@ impl State {
         true
     }
 
-    /// Mod+arrow while stacking: snaps the focused floating window (see `arrow()`). Returns
-    /// whether it did something, so the key does not also move the focus.
-    pub fn stacking_arrow(&mut self, key: Arrow) -> bool {
+    /// Snap the focused or specified floating window, or minimize it on Down. The desktop10
+    /// action snaps directly to a half on Left/Right. Return whether the key was handled.
+    pub fn stacking_arrow(&mut self, key: Arrow, desktop10: bool, id: Option<u64>) -> bool {
         if !on() {
             return false;
         }
-        let Some(window) = self.niri.layout.focus().map(|m| m.window.clone()) else {
+        let Some(mapped) = (match id {
+            Some(id) => self
+                .niri
+                .layout
+                .windows()
+                .find_map(|(_, m)| (m.id().get() == id).then_some(m)),
+            None => self.niri.layout.focus(),
+        }) else {
             return false;
         };
+        let window = mapped.window.clone();
+        if desktop10 && key == Arrow::Down && mapped.pending_sizing_mode().is_fullscreen() {
+            self.niri.layout.set_fullscreen(&window, false);
+            self.niri.queue_redraw_all();
+            return true;
+        }
         let Some(snap) = self.niri.layout.floating_snap(&window) else {
             return false;
         };
-        match arrow(snap, key) {
+        let target = if desktop10 {
+            desktop10_arrow(snap, key)
+        } else {
+            arrow(snap, key)
+        };
+        match target {
             Some(to) => self.niri.layout.set_floating_snap(&window, to),
             None => self.request_minimize(&window),
         }
@@ -979,6 +998,25 @@ mod tests {
         assert_eq!(arrow(None, Arrow::Up), Some(Some(Maximized)));
         assert_eq!(arrow(Some(Maximized), Arrow::Down), Some(None));
         assert_eq!(arrow(None, Arrow::Down), None);
+    }
+
+    #[test]
+    fn desktop10_arrows_snap_directly_to_halves() {
+        use Snap::*;
+
+        assert_eq!(desktop10_arrow(Some(Right), Arrow::Left), Some(Some(Left)));
+        assert_eq!(
+            desktop10_arrow(Some(TopLeft), Arrow::Right),
+            Some(Some(Right))
+        );
+        assert_eq!(desktop10_arrow(Some(Left), Arrow::Up), Some(Some(TopLeft)));
+        assert_eq!(
+            desktop10_arrow(Some(Right), Arrow::Down),
+            Some(Some(BottomRight))
+        );
+        assert_eq!(desktop10_arrow(None, Arrow::Up), Some(Some(Maximized)));
+        assert_eq!(desktop10_arrow(Some(Maximized), Arrow::Down), Some(None));
+        assert_eq!(desktop10_arrow(None, Arrow::Down), None);
     }
 
     #[test]

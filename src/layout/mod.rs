@@ -1866,15 +1866,26 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// angel-niri (desk_peek.rs): the windows of the output (the active one if not given) part to
-    /// show the desktop, or come back.
-    pub fn toggle_desk_peek(&mut self, output: Option<&Output>) {
+    /// angel-niri (desk_peek.rs): part the active output's windows, or hide all active desktops'
+    /// windows with `full`. A named output limits either action to that output.
+    pub fn toggle_desk_peek(&mut self, output: Option<&Output>, full: bool) {
+        if full && output.is_none() {
+            let show = self.monitors().any(|mon| {
+                !mon.is_desktop_shown() && mon.active_workspace_ref().windows().next().is_some()
+            });
+            for mon in self.monitors_mut() {
+                if mon.is_desktop_shown() != show {
+                    mon.toggle_desk_peek(true);
+                }
+            }
+            return;
+        }
         let mon = match output {
             Some(output) => self.monitor_for_output_mut(output),
             None => self.active_monitor(),
         };
         if let Some(mon) = mon {
-            mon.toggle_desk_peek();
+            mon.toggle_desk_peek(full);
         }
     }
 
@@ -2806,6 +2817,12 @@ impl<W: LayoutElement> Layout<W> {
     ) -> Option<(&W, HitType)> {
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.output == *output {
+                if self
+                    .monitor_for_output(output)
+                    .is_some_and(Monitor::is_desktop_shown)
+                {
+                    return None;
+                }
                 if self.overview_progress.is_some() {
                     let zoom = self.overview_zoom();
                     let tile_pos = move_.tile_render_location(zoom);
@@ -5824,6 +5841,9 @@ impl<W: LayoutElement> Layout<W> {
             return None;
         };
         for mon in monitors {
+            if mon.is_desktop_shown() {
+                continue;
+            }
             for (ws, geo) in mon.workspaces_with_render_geo() {
                 for (tile, pos, visible) in ws.tiles_with_render_positions() {
                     if tile.window().id() != window {
@@ -5920,10 +5940,9 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// On, every window floats; each monitor's workspaces after the first bring theirs onto it
-    /// (the owner, 26.10: "all onto desk 1, I'll place them myself", each monitor keeping its
-    /// own). Off, they go back to their workspaces and columns.
-    pub fn set_stacking(&mut self, on: bool) {
+    /// On, every window floats. With `gather`, each monitor's unnamed workspaces after the first
+    /// bring their windows onto it. Off, they go back to their workspaces and columns.
+    pub fn set_stacking(&mut self, on: bool, gather: bool) {
         // a stacking end waiting for windows to fly off: done now (or called off)
         if self.throw_out.take().is_some() {
             for ws in self.workspaces_mut() {
@@ -5957,7 +5976,9 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
             self.stacked = stacked;
-            self.gather_desks();
+            if gather {
+                self.gather_desks();
+            }
         } else {
             let stacked = std::mem::take(&mut self.stacked);
             for ws in self.workspaces_mut() {

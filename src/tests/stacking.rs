@@ -49,7 +49,7 @@ fn floating(f: &mut Fixture) -> Vec<Window> {
 }
 
 fn set_stacking(f: &mut Fixture, id: ClientId, on: bool) {
-    f.niri().layout.set_stacking(on);
+    f.niri().layout.set_stacking(on, true);
     f.double_roundtrip(id);
 }
 
@@ -816,7 +816,7 @@ fn desk_peek_parts_windows_and_brings_them_back() {
     };
     let rest = places(&mut f);
 
-    f.niri().layout.toggle_desk_peek(None);
+    f.niri().layout.toggle_desk_peek(None, false);
     f.niri_complete_animations();
     f.niri_state().update_keyboard_focus();
     for (win, x, w) in places(&mut f) {
@@ -846,7 +846,7 @@ fn desk_peek_parts_windows_and_brings_them_back() {
     back(&mut f);
 
     // again, and a new window there brings them back too
-    f.niri().layout.toggle_desk_peek(None);
+    f.niri().layout.toggle_desk_peek(None, false);
     f.niri_complete_animations();
     assert!(!places(&mut f).contains(&rest[0]));
     let _c = open(&mut f, id, 200, 200);
@@ -854,17 +854,17 @@ fn desk_peek_parts_windows_and_brings_them_back() {
     back(&mut f);
 
     // a key that parted them let go at once (a tap) leaves them parted; held, it brings them back
-    f.niri().layout.toggle_desk_peek(None);
+    f.niri().layout.toggle_desk_peek(None, false);
     f.niri().layout.release_desk_peek(None);
     f.niri_complete_animations();
     assert!(
         !places(&mut f).contains(&rest[0]),
         "a tap brought them back"
     );
-    f.niri().layout.toggle_desk_peek(None);
+    f.niri().layout.toggle_desk_peek(None, false);
     f.niri_complete_animations();
     back(&mut f);
-    f.niri().layout.toggle_desk_peek(None);
+    f.niri().layout.toggle_desk_peek(None, false);
     let niri = f.niri();
     let now = niri.clock.now_unadjusted();
     niri.clock

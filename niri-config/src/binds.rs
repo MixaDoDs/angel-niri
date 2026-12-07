@@ -320,7 +320,10 @@ pub enum Action {
         Option<f64>,
         Option<String>,
         Option<String>,
+        bool,
     ),
+    #[knuffel(skip)]
+    StackingArrow(niri_ipc::StackingDirection, Option<u64>),
     #[knuffel(skip)]
     SetClipboardKeep(bool),
     #[knuffel(skip)]
@@ -343,7 +346,7 @@ pub enum Action {
     #[knuffel(skip)]
     SetHideWindowsLayer(String, bool),
     #[knuffel(skip)]
-    ShowDesktop(Option<String>, bool),
+    ShowDesktop(Option<String>, bool, bool),
     #[knuffel(skip)]
     SetDitherWheel(bool),
     #[knuffel(skip)]
@@ -757,6 +760,7 @@ impl From<niri_ipc::Action> for Action {
                 notch,
                 notch_outputs,
                 button_look,
+                gather,
             } => Self::SetStackingMode(
                 on,
                 title_font,
@@ -767,7 +771,9 @@ impl From<niri_ipc::Action> for Action {
                 notch,
                 notch_outputs,
                 button_look,
+                gather,
             ),
+            niri_ipc::Action::StackingArrow { direction, id } => Self::StackingArrow(direction, id),
             niri_ipc::Action::SetClipboardKeep { on } => Self::SetClipboardKeep(on),
             niri_ipc::Action::SetCastPause {
                 on,
@@ -829,7 +835,11 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::SetHideWindowsLayer { namespace, on } => {
                 Self::SetHideWindowsLayer(namespace, on)
             }
-            niri_ipc::Action::ShowDesktop { output, release } => Self::ShowDesktop(output, release),
+            niri_ipc::Action::ShowDesktop {
+                output,
+                release,
+                full,
+            } => Self::ShowDesktop(output, release, full),
             niri_ipc::Action::PeekWindow { id } => Self::PeekWindow(id),
             niri_ipc::Action::SetDitherWheel { on } => Self::SetDitherWheel(on),
             niri_ipc::Action::SetWindowDither { level, id } => Self::SetWindowDither(level, id),

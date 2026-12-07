@@ -55,6 +55,7 @@ const ICON_RETRY: Duration = Duration::from_secs(2);
 thread_local! {
     static FONT: RefCell<String> = const { RefCell::new(String::new()) };
     static MAC: Cell<bool> = const { Cell::new(false) };
+    static SMOOTH: Cell<bool> = const { Cell::new(false) };
     static LIGHT_THEME: Cell<bool> = const { Cell::new(false) };
     static RIGHT: Cell<bool> = const { Cell::new(false) };
     static KEYS: Cell<bool> = const { Cell::new(false) };
@@ -79,17 +80,14 @@ fn keys() -> bool {
     KEYS.with(Cell::get)
 }
 
-pub fn set_light(light: bool) {
-    LIGHT_THEME.with(|cell| cell.set(light));
+pub fn set_style(style: &str) {
+    LIGHT_THEME.with(|cell| cell.set(matches!(style, "light" | "desktop10-light")));
+    SMOOTH.with(|cell| cell.set(matches!(style, "desktop10-light" | "desktop10-dark")));
+    MAC.with(|cell| cell.set(style == "mac"));
 }
 
 fn light() -> bool {
     LIGHT_THEME.with(Cell::get)
-}
-
-/// Whether the title bars have the Mac look.
-pub fn set_mac(mac: bool) {
-    MAC.with(|cell| cell.set(mac));
 }
 
 fn mac() -> bool {
@@ -261,6 +259,7 @@ struct Look {
     radius: u32,
     icon: bool,
     mac: bool,
+    smooth: bool,
     light: bool,
     right: bool,
     keys: bool,
@@ -328,6 +327,7 @@ impl TitleBar {
             radius: radius.to_bits(),
             icon,
             mac: mac(),
+            smooth: SMOOTH.with(Cell::get),
             light: light(),
             right: right(),
             keys: keys(),
@@ -664,7 +664,7 @@ fn draw(
 
     // the icon and the title in the middle, clear of the buttons on both sides
     let font = if look.font.is_empty() {
-        if look.mac {
+        if look.mac || look.smooth {
             "sans 12"
         } else {
             "monospace 12"
@@ -675,7 +675,7 @@ fn draw(
     let mut font = FontDescription::from_string(font);
     font.set_absolute_size((font.size() as f64 * scale).round());
     let mut options = cairo::FontOptions::new()?;
-    if look.mac {
+    if look.mac || look.smooth {
         options.set_antialias(cairo::Antialias::Gray);
         options.set_hint_style(cairo::HintStyle::Slight);
     } else {
@@ -824,12 +824,12 @@ mod tests {
         set_right(false);
 
         // the Mac's lights: 4 art px in, 6 wide, 3 apart
-        set_mac(true);
+        set_style("mac");
         assert_eq!(at(10., 10.), Some(FramePart::Close));
         assert_eq!(at(28., 10.), Some(FramePart::Minimize));
         assert_eq!(at(46., 10.), Some(FramePart::Maximize));
         assert_eq!(at(1., 1.), Some(FramePart::Title));
-        set_mac(false);
+        set_style("win98");
     }
 
     #[test]

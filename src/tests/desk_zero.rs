@@ -84,13 +84,13 @@ fn desktop_gathers_onto_desk_one() {
     open(&mut f, id);
     assert_eq!(desks(&mut f), [(0, 0), (1, 1), (2, 1), (3, 0)]);
 
-    f.niri().layout.set_stacking(true);
+    f.niri().layout.set_stacking(true, true);
     f.niri_complete_animations();
     let gathered = desks(&mut f);
     assert_eq!(gathered[..2], [(0, 0), (1, 2)], "{gathered:?}");
     assert_eq!(active_number(&mut f), 1);
 
-    f.niri().layout.set_stacking(false);
+    f.niri().layout.set_stacking(false, true);
     f.niri_complete_animations();
     assert_eq!(desks(&mut f), [(0, 0), (1, 1), (2, 1), (3, 0)]);
 }

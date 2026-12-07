@@ -5,6 +5,7 @@
 //! Meanwhile no window has the keyboard (`Monitor::is_desk_peek`). The windows only move as drawn
 //! (`Tile::render_offset`): their places in the layout stay as they were. A key bound to press and
 //! release (`show-desktop --release` on letting go) peeks while held, a tap leaves them parted.
+//! `show-desktop --full` hides the windows on all outputs, or just the named output.
 //!
 //! Also `set-hide-windows-layer --namespace NS [--on false]`: while a layer surface of that
 //! namespace is mapped on an output, the output's windows are not drawn — a shell's Mission
@@ -52,6 +53,7 @@ pub struct Peek<Id> {
     pub workspace: WorkspaceId,
     pub windows: Vec<Id>,
     pub focus: Option<Id>,
+    pub full: bool,
     /// When they parted.
     pub since: Duration,
 }

@@ -5323,10 +5323,11 @@ impl Niri {
 
         // angel-niri (desk_peek.rs): a shell's Mission Control up here: no windows, the desktop
         // under its cards
-        let windows = !layer_map.layers().any(|layer| {
-            crate::desk_peek::hides_windows(layer.namespace())
-                && self.mapped_layer_surfaces.contains_key(layer)
-        });
+        let windows = !mon.is_desktop_shown()
+            && !layer_map.layers().any(|layer| {
+                crate::desk_peek::hides_windows(layer.namespace())
+                    && self.mapped_layer_surfaces.contains_key(layer)
+            });
 
         // We use macros instead of closures to avoid borrowing issues (renderer and push() go
         // into different functions).

@@ -418,46 +418,63 @@ impl<W: LayoutElement> Monitor<W> {
         self.desk_peek.is_some()
     }
 
+    /// The full desktop view hides windows, their decorations and their input regions.
+    pub fn is_desktop_shown(&self) -> bool {
+        self.desk_peek.as_ref().is_some_and(|peek| peek.full)
+    }
+
     fn desk_peek_now(&self) -> (WorkspaceId, Vec<W::Id>, Option<W::Id>) {
         let ws = self.active_workspace_ref();
         let windows = ws.windows().map(|w| w.id().clone()).collect();
         (ws.id(), windows, ws.active_window().map(|w| w.id().clone()))
     }
 
-    /// angel-niri (desk_peek.rs): the windows part to the side edges, or come back.
-    pub fn toggle_desk_peek(&mut self) {
-        if self.desk_peek.is_some() {
-            self.end_desk_peek();
+    /// angel-niri (desk_peek.rs): part or hide the windows, or bring them back.
+    pub fn toggle_desk_peek(&mut self, full: bool) {
+        let toggling_off = self
+            .desk_peek
+            .as_ref()
+            .is_some_and(|peek| peek.full == full);
+        self.end_desk_peek();
+        if toggling_off {
             return;
         }
-        let ws = self.active_workspace();
-        let width = ws.view_size().w;
-        let shifts: Vec<(W::Id, f64)> = ws
-            .tiles_with_render_positions()
-            .map(|(tile, pos, visible)| {
-                let x = pos.x - tile.desk_peek_offset();
-                let dx = if visible {
-                    crate::desk_peek::shift(x, tile.tile_size().w, width)
-                } else {
-                    0.
-                };
-                (tile.window().id().clone(), dx)
-            })
-            .collect();
-        if shifts.iter().all(|(_, dx)| *dx == 0.) {
-            return;
-        }
-        for tile in ws.tiles_mut() {
-            let id = tile.window().id();
-            if let Some((_, dx)) = shifts.iter().find(|(w, _)| w == id) {
-                tile.desk_peek_out(*dx);
+
+        if !full {
+            let ws = self.active_workspace();
+            let width = ws.view_size().w;
+            let shifts: Vec<(W::Id, f64)> = ws
+                .tiles_with_render_positions()
+                .map(|(tile, pos, visible)| {
+                    let x = pos.x - tile.desk_peek_offset();
+                    let dx = if visible {
+                        crate::desk_peek::shift(x, tile.tile_size().w, width)
+                    } else {
+                        0.
+                    };
+                    (tile.window().id().clone(), dx)
+                })
+                .collect();
+            if shifts.iter().all(|(_, dx)| *dx == 0.) {
+                return;
+            }
+            for tile in ws.tiles_mut() {
+                let id = tile.window().id();
+                if let Some((_, dx)) = shifts.iter().find(|(w, _)| w == id) {
+                    tile.desk_peek_out(*dx);
+                }
             }
         }
+
         let (workspace, windows, focus) = self.desk_peek_now();
+        if windows.is_empty() {
+            return;
+        }
         self.desk_peek = Some(crate::desk_peek::Peek {
             workspace,
             windows,
             focus,
+            full,
             since: self.clock.now_unadjusted(),
         });
     }
@@ -467,7 +484,7 @@ impl<W: LayoutElement> Monitor<W> {
         let Some(peek) = &self.desk_peek else {
             return;
         };
-        if crate::desk_peek::held(peek.since, self.clock.now_unadjusted()) {
+        if !peek.full && crate::desk_peek::held(peek.since, self.clock.now_unadjusted()) {
             self.end_desk_peek();
         }
     }
@@ -1798,6 +1815,9 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn window_under(&self, pos_within_output: Point<f64, Logical>) -> Option<(&W, HitType)> {
+        if self.is_desktop_shown() {
+            return None;
+        }
         let (ws, geo) = self.workspace_under(pos_within_output)?;
 
         if self.overview_progress.is_some() {
@@ -1818,7 +1838,7 @@ impl<W: LayoutElement> Monitor<W> {
         &self,
         pos_within_output: Point<f64, Logical>,
     ) -> Option<(W::Id, crate::stacking_title::FramePart)> {
-        if self.overview_progress.is_some() {
+        if self.overview_progress.is_some() || self.is_desktop_shown() {
             return None;
         }
 
@@ -1827,7 +1847,7 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn resize_edges_under(&self, pos_within_output: Point<f64, Logical>) -> Option<ResizeEdge> {
-        if self.overview_progress.is_some() {
+        if self.overview_progress.is_some() || self.is_desktop_shown() {
             return None;
         }
 
@@ -1886,7 +1906,10 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub fn fullscreen_window_above_top_layer(&self) -> Option<&W> {
         // Render above the top layer only if the view is stationary.
-        if self.workspace_switch.is_some() || self.overview_progress.is_some() {
+        if self.workspace_switch.is_some()
+            || self.overview_progress.is_some()
+            || self.is_desktop_shown()
+        {
             return None;
         }
 

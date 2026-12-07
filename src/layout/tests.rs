@@ -5079,7 +5079,7 @@ proptest! {
 fn floating_onto_small_monitor(stacking: bool, size: (i32, i32), by_keys: bool) -> Rectangle<f64, Logical> {
     let mut layout = Layout::default();
     if stacking {
-        layout.set_stacking(true);
+        layout.set_stacking(true, true);
     }
     check_ops_on_layout(
         &mut layout,
@@ -5141,4 +5141,77 @@ fn floating_that_fits_keeps_its_size_on_another_monitor() {
         let rect = floating_onto_small_monitor(true, (300, 200), by_keys);
         assert_eq!(rect.size, Size::from((300., 200.)), "by keys {by_keys}");
     }
+}
+
+#[test]
+fn desktop10_stacking_keeps_windows_on_their_desks() {
+    let mut layout = Layout::default();
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+        ],
+    );
+    layout.move_to_workspace(Some(&2), 1, ActivateWindow::No);
+    let check = |layout: &Layout<TestWindow>, floating| {
+        let (_, i, ws) = layout
+            .workspaces()
+            .find(|(_, _, ws)| ws.has_window(&2))
+            .unwrap();
+        assert_eq!(i, 1, "the second window changed desks");
+        assert_eq!(ws.floating().tiles().count(), usize::from(floating));
+        assert!(layout.active_workspace().unwrap().has_window(&1));
+    };
+    layout.set_stacking(true, false);
+    check(&layout, true);
+    layout.set_stacking(true, true);
+    layout.set_stacking(true, false);
+    check(&layout, true);
+    layout.set_stacking(false, true);
+    check(&layout, false);
+}
+
+#[test]
+fn desktop10_show_desktop_toggles_all_active_outputs() {
+    let mut layout = Layout::default();
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddOutput(1),
+            Op::AddOutput(2),
+            Op::FocusOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::FocusOutput(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(3),
+            },
+            Op::MinimizeWindow(3),
+        ],
+    );
+    let states =
+        |l: &Layout<TestWindow>| l.monitors().map(|m| m.is_desk_peek()).collect::<Vec<_>>();
+    let first = layout.monitors().next().unwrap().output().clone();
+    layout.toggle_desk_peek(Some(&first), false);
+    assert_eq!(states(&layout), [true, false]);
+    assert!(layout.window_render_rect(&1).is_some());
+    layout.toggle_desk_peek(None, true);
+    assert_eq!(states(&layout), [true, true]);
+    assert!(layout.window_render_rect(&1).is_none());
+    assert!(layout.window_render_rect(&2).is_none());
+    layout.toggle_desk_peek(None, true);
+    assert_eq!(states(&layout), [false, false]);
+    assert!(layout.window_render_rect(&1).is_some());
+    assert!(layout.window_render_rect(&2).is_some());
+    assert!(layout.is_minimized(&3));
 }

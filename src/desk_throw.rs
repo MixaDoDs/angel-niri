@@ -328,7 +328,7 @@ pub fn set(on: bool) {
 impl State {
     /// Stacking on or off (`set-stacking-mode`): ending it waits for the thrown windows to fly
     /// off first. The shell hears of every throw.
-    pub fn switch_stacking(&mut self, on: bool) {
+    pub fn switch_stacking(&mut self, on: bool, gather: bool) {
         let out = if on {
             None
         } else {
@@ -339,7 +339,7 @@ impl State {
                 .event_loop
                 .insert_source(Timer::from_duration(wait), move |_, _, state| {
                     if state.niri.layout.throw_out_pending(n) {
-                        state.niri.layout.set_stacking(false);
+                        state.niri.layout.set_stacking(false, gather);
                         state.stacking_decorations();
                         state.niri.queue_redraw_all();
                     }
@@ -347,7 +347,7 @@ impl State {
                 })
                 .unwrap();
         } else {
-            self.niri.layout.set_stacking(on);
+            self.niri.layout.set_stacking(on, gather);
             self.stacking_decorations();
         }
         let throws = std::mem::take(&mut self.niri.layout.desk_throws);

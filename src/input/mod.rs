@@ -1202,12 +1202,15 @@ impl State {
                 crate::desk_peek::set_hide_layer(namespace, on);
                 self.niri.queue_redraw_all();
             }
-            Action::ShowDesktop(output, release) => {
+            Action::ShowDesktop(output, release, full) => {
+                let all = output.is_none();
                 let output = output.and_then(|name| self.niri.output_by_name_match(&name).cloned());
                 if release {
-                    self.niri.layout.release_desk_peek(output.as_ref());
-                } else {
-                    self.niri.layout.toggle_desk_peek(output.as_ref());
+                    if !full {
+                        self.niri.layout.release_desk_peek(output.as_ref());
+                    }
+                } else if all || output.is_some() || !full {
+                    self.niri.layout.toggle_desk_peek(output.as_ref(), full);
                 }
                 self.niri.queue_redraw_all();
             }
@@ -1332,13 +1335,13 @@ impl State {
                 notch,
                 notch_outputs,
                 button_look,
+                gather,
             ) => {
                 if let Some(font) = title_font {
                     crate::stacking_title::set_font(font);
                 }
                 if let Some(style) = title_style {
-                    crate::stacking_title::set_mac(style == "mac");
-                    crate::stacking_title::set_light(style == "light");
+                    crate::stacking_title::set_style(&style);
                 }
                 if let Some(buttons) = buttons {
                     crate::stacking_title::set_right(buttons == "right");
@@ -1364,7 +1367,10 @@ impl State {
                 if !on {
                     self.clear_window_flags();
                 }
-                self.switch_stacking(on);
+                self.switch_stacking(on, gather);
+            }
+            Action::StackingArrow(direction, id) => {
+                self.stacking_arrow(direction, true, id);
             }
             Action::SetPointerLock(on, output) => {
                 self.niri.set_pointer_lock(on, output);
@@ -1750,7 +1756,7 @@ impl State {
             }
             Action::FocusColumnLeft => {
                 // angel-niri (stacking.rs): while stacking, like Windows' Win+arrows.
-                if self.stacking_arrow(crate::stacking::Arrow::Left) {
+                if self.stacking_arrow(crate::stacking::Arrow::Left, false, None) {
                     return;
                 }
                 self.niri.layout.focus_left();
@@ -1774,7 +1780,7 @@ impl State {
             }
             Action::FocusColumnRight => {
                 // angel-niri (stacking.rs): while stacking, like Windows' Win+arrows.
-                if self.stacking_arrow(crate::stacking::Arrow::Right) {
+                if self.stacking_arrow(crate::stacking::Arrow::Right, false, None) {
                     return;
                 }
                 self.niri.layout.focus_right();
@@ -1905,7 +1911,7 @@ impl State {
             }
             Action::FocusWindowDown => {
                 // angel-niri (stacking.rs): while stacking, like Windows' Win+arrows.
-                if self.stacking_arrow(crate::stacking::Arrow::Down) {
+                if self.stacking_arrow(crate::stacking::Arrow::Down, false, None) {
                     return;
                 }
                 self.niri.layout.focus_down();
@@ -1916,7 +1922,7 @@ impl State {
             }
             Action::FocusWindowUp => {
                 // angel-niri (stacking.rs): while stacking, like Windows' Win+arrows.
-                if self.stacking_arrow(crate::stacking::Arrow::Up) {
+                if self.stacking_arrow(crate::stacking::Arrow::Up, false, None) {
                     return;
                 }
                 self.niri.layout.focus_up();
