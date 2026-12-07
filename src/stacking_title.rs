@@ -469,7 +469,7 @@ fn draw(
     // the pixel skins on the art-pixel grid, hard; the Mac look smooth, as macOS draws it (its
     // lights were pixel discs, its title unsmoothed: Golden Gate's GTK apps beside them have round
     // ones)
-    cr.set_antialias(if look.mac {
+    cr.set_antialias(if look.mac || look.smooth {
         cairo::Antialias::Best
     } else {
         cairo::Antialias::None
@@ -522,6 +522,49 @@ fn draw(
         };
         let x = (button.loc.x / ART).round() * ap;
         let y = (button.loc.y / ART).round() * ap;
+        if look.smooth && !look.mac {
+            let hover = look.hover == Some(part);
+            let ink = if hover && part == FramePart::Close {
+                WHITE
+            } else {
+                text
+            };
+            if hover {
+                let plate = if part == FramePart::Close {
+                    CLOSE_RED
+                } else {
+                    mix(bg, text, 0.18)
+                };
+                rect(
+                    &cr,
+                    plate,
+                    button.loc.x * scale,
+                    0.,
+                    button.size.w * scale,
+                    f64::from(height),
+                );
+            }
+            let cx = (button.loc.x + button.size.w / 2.) * scale;
+            let cy = (button.loc.y + button.size.h / 2.) * scale;
+            let d = 4.5 * scale;
+            cr.set_source_rgb(ink[0], ink[1], ink[2]);
+            cr.set_line_width(scale.max(1.));
+            match part {
+                FramePart::Close => {
+                    cr.move_to(cx - d, cy - d);
+                    cr.line_to(cx + d, cy + d);
+                    cr.move_to(cx + d, cy - d);
+                    cr.line_to(cx - d, cy + d);
+                }
+                FramePart::Minimize => {
+                    cr.move_to(cx - d, cy);
+                    cr.line_to(cx + d, cy);
+                }
+                _ => cr.rectangle(cx - d, cy - d, 2. * d, 2. * d),
+            }
+            cr.stroke()?;
+            continue;
+        }
         if !look.mac && look.keys {
             // a key ten art pixels square in the cell: a dark outline, its face (close red), the
             // glyph on it; under the pointer the face lighter
