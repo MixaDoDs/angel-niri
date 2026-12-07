@@ -676,6 +676,16 @@ impl State {
         if !on() {
             return false;
         }
+        if desktop10
+            && id.is_none()
+            && self
+                .niri
+                .layout
+                .active_monitor_ref()
+                .is_some_and(|mon| mon.is_desktop_shown())
+        {
+            return true;
+        }
         let Some(mapped) = (match id {
             Some(id) => self
                 .niri

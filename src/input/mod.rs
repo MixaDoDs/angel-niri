@@ -923,7 +923,10 @@ impl State {
             return;
         }
 
-        if !matches!(&action, Action::SetLiveCrop(..) | Action::ToggleLiveCropPointer) {
+        if !matches!(
+            &action,
+            Action::SetLiveCrop(..) | Action::ToggleLiveCropPointer
+        ) {
             if let Some(touch) = self.niri.seat.get_touch() {
                 touch.cancel(self);
             }
@@ -1203,6 +1206,7 @@ impl State {
                 self.niri.queue_redraw_all();
             }
             Action::ShowDesktop(output, release, full) => {
+                let full = full || crate::stacking_title::desktop10();
                 let all = output.is_none();
                 let output = output.and_then(|name| self.niri.output_by_name_match(&name).cloned());
                 if release {
@@ -1341,7 +1345,16 @@ impl State {
                     crate::stacking_title::set_font(font);
                 }
                 if let Some(style) = title_style {
-                    crate::stacking_title::set_style(&style);
+                    if crate::stacking_title::set_style(&style) {
+                        for mon in self
+                            .niri
+                            .layout
+                            .monitors_mut()
+                            .filter(|mon| mon.is_desktop_shown())
+                        {
+                            mon.end_desk_peek();
+                        }
+                    }
                 }
                 if let Some(buttons) = buttons {
                     crate::stacking_title::set_right(buttons == "right");
@@ -3939,7 +3952,8 @@ impl State {
 
                 // FIXME: granular.
                 self.niri.queue_redraw_all();
-            } else if let Some(output) = self.niri.output_under_cursor().filter(|_| !over_live_crop) {
+            } else if let Some(output) = self.niri.output_under_cursor().filter(|_| !over_live_crop)
+            {
                 self.niri.layout.focus_output(&output);
 
                 // FIXME: granular.

@@ -80,10 +80,15 @@ fn keys() -> bool {
     KEYS.with(Cell::get)
 }
 
-pub fn set_style(style: &str) {
+pub fn set_style(style: &str) -> bool {
     LIGHT_THEME.with(|cell| cell.set(matches!(style, "light" | "desktop10-light")));
-    SMOOTH.with(|cell| cell.set(matches!(style, "desktop10-light" | "desktop10-dark")));
     MAC.with(|cell| cell.set(style == "mac"));
+    let desktop10 = matches!(style, "desktop10-light" | "desktop10-dark");
+    SMOOTH.with(|cell| cell.replace(desktop10)) && !desktop10
+}
+
+pub fn desktop10() -> bool {
+    SMOOTH.with(Cell::get)
 }
 
 fn light() -> bool {
@@ -488,7 +493,14 @@ fn draw(
     if let Some(line) = line {
         // a hairline under the bar (the pixel skins' would be one art pixel)
         let thick = scale.round().max(1.);
-        rect(&cr, line, 0., f64::from(height) - thick, f64::from(width), thick);
+        rect(
+            &cr,
+            line,
+            0.,
+            f64::from(height) - thick,
+            f64::from(width),
+            thick,
+        );
     } else if look.shaded {
         // rolled up: the bar's own bottom edge, so it does not read as part of the window behind
         rect(
@@ -625,7 +637,13 @@ fn draw(
         cr.line_to(0., r);
         cr.arc(r, r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
         cr.line_to(w - r, 0.);
-        cr.arc(w - r, r, r, 1.5 * std::f64::consts::PI, std::f64::consts::TAU);
+        cr.arc(
+            w - r,
+            r,
+            r,
+            1.5 * std::f64::consts::PI,
+            std::f64::consts::TAU,
+        );
         cr.line_to(w, h);
         cr.close_path();
         let _ = cr.fill();

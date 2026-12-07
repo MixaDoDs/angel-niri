@@ -3826,6 +3826,13 @@ impl<W: LayoutElement> Layout<W> {
         target_ws_idx: Option<usize>,
         activate: ActivateWindow,
     ) {
+        if window.is_none()
+            && self
+                .active_monitor_ref()
+                .is_some_and(Monitor::is_desktop_shown)
+        {
+            return;
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
                 return;

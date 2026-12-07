@@ -5076,7 +5076,11 @@ proptest! {
 }
 
 // angel-niri (#171): a floating window moved onto a smaller monitor fits onto it.
-fn floating_onto_small_monitor(stacking: bool, size: (i32, i32), by_keys: bool) -> Rectangle<f64, Logical> {
+fn floating_onto_small_monitor(
+    stacking: bool,
+    size: (i32, i32),
+    by_keys: bool,
+) -> Rectangle<f64, Logical> {
     let mut layout = Layout::default();
     if stacking {
         layout.set_stacking(true, true);
@@ -5086,7 +5090,11 @@ fn floating_onto_small_monitor(stacking: bool, size: (i32, i32), by_keys: bool) 
         [
             Op::AddOutput(1),
             // 640×360 logical
-            Op::AddScaledOutput { id: 2, scale: 2., layout_config: None },
+            Op::AddScaledOutput {
+                id: 2,
+                scale: 2.,
+                layout_config: None,
+            },
             Op::FocusOutput(1),
             Op::AddWindow {
                 params: TestWindowParams {
@@ -5100,12 +5108,35 @@ fn floating_onto_small_monitor(stacking: bool, size: (i32, i32), by_keys: bool) 
         ],
     );
     let moves = if by_keys {
-        vec![Op::MoveWindowToOutput { window_id: Some(0), output_id: 2, target_ws_idx: None }]
+        vec![Op::MoveWindowToOutput {
+            window_id: Some(0),
+            output_id: 2,
+            target_ws_idx: None,
+        }]
     } else {
         vec![
-            Op::InteractiveMoveBegin { window: 0, output_idx: 1, px: 500., py: 300. },
-            Op::InteractiveMoveUpdate { window: 0, dx: 50., dy: 0., output_idx: 1, px: 550., py: 300. },
-            Op::InteractiveMoveUpdate { window: 0, dx: 400., dy: 0., output_idx: 2, px: 200., py: 150. },
+            Op::InteractiveMoveBegin {
+                window: 0,
+                output_idx: 1,
+                px: 500.,
+                py: 300.,
+            },
+            Op::InteractiveMoveUpdate {
+                window: 0,
+                dx: 50.,
+                dy: 0.,
+                output_idx: 1,
+                px: 550.,
+                py: 300.,
+            },
+            Op::InteractiveMoveUpdate {
+                window: 0,
+                dx: 400.,
+                dy: 0.,
+                output_idx: 2,
+                px: 200.,
+                py: 150.,
+            },
             Op::InteractiveMoveEnd { window: 0 },
         ]
     };
@@ -5209,6 +5240,13 @@ fn desktop10_show_desktop_toggles_all_active_outputs() {
     assert_eq!(states(&layout), [true, true]);
     assert!(layout.window_render_rect(&1).is_none());
     assert!(layout.window_render_rect(&2).is_none());
+    layout.move_to_output(None, &first, None, ActivateWindow::Smart);
+    assert!(layout
+        .monitors()
+        .nth(1)
+        .unwrap()
+        .active_workspace_ref()
+        .has_window(&2));
     layout.toggle_desk_peek(None, true);
     assert_eq!(states(&layout), [false, false]);
     assert!(layout.window_render_rect(&1).is_some());
