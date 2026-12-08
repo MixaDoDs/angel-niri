@@ -1260,3 +1260,95 @@ fn handle_above_moves_and_edges_pull() {
     let p2 = pos(&mut f);
     assert_eq!((p2.x, p2.y), (gaps, p1.y), "no pull to the edge");
 }
+
+// Selecting an app must wake existing minimized windows and cover future app-id changes.
+#[test]
+fn background_apps_keep_minimized_windows_running() {
+    use smithay::backend::input::InputTime;
+    use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1280, 720));
+    let id = f.add_client();
+    let (win, surface) = open_surface(&mut f, id, 400, 300);
+    f.client(id)
+        .window(&surface)
+        .set_app_id("org.example.Editor");
+    f.client(id).window(&surface).commit();
+    f.double_roundtrip(id);
+    assert!(f.niri().layout.minimize_window(&win));
+    f.double_roundtrip(id);
+    assert!(f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Suspended));
+
+    let set = |f: &mut Fixture, apps: &[&str]| {
+        let action: niri_ipc::Action = serde_json::from_value(serde_json::json!({
+            "SetBackgroundApps": {"apps": apps}
+        }))
+        .unwrap();
+        f.niri_state()
+            .do_action(action.into(), false, InputTime::now());
+        f.double_roundtrip(id);
+    };
+    set(&mut f, &["org.example.Editor"]);
+    assert!(!f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Suspended));
+    assert_eq!(f.niri().send_throttle_frame_callbacks(), 30.);
+    set(&mut f, &["org.example.Edit"]);
+    assert!(f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Suspended));
+    assert_eq!(f.niri().send_throttle_frame_callbacks(), 0.);
+    set(&mut f, &["org.example.Future"]);
+    f.client(id)
+        .window(&surface)
+        .set_app_id("org.example.Future");
+    f.client(id).window(&surface).commit();
+    f.double_roundtrip(id);
+    assert!(!f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Suspended));
+    set(&mut f, &[]);
+    assert!(f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Suspended));
+}
+
+#[test]
+fn background_apps_ipc_replaces_allowlist() {
+    use smithay::backend::input::InputTime;
+
+    let mut f = Fixture::new();
+    let mut set = |apps: &[&str]| {
+        let action: niri_ipc::Action = serde_json::from_value(serde_json::json!({
+            "SetBackgroundApps": {"apps": apps}
+        })).unwrap();
+        f.niri_state().do_action(action.into(), false, InputTime::now());
+    };
+    set(&["org.example.Editor", "org.example.Editor", ""]);
+    assert_eq!(f.niri().background_apps.len(), 1);
+    assert!(f.niri().background_apps.contains("org.example.Editor"));
+    assert!(!f.niri().background_apps.contains("org.example.Edit"));
+    let action: niri_ipc::Action = serde_json::from_value(serde_json::json!({
+        "SetBackgroundApps": {"apps": []}
+    })).unwrap();
+    f.niri_state().do_action(action.into(), false, InputTime::now());
+    assert!(f.niri().background_apps.is_empty());
+}

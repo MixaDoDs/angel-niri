@@ -100,6 +100,8 @@ pub struct Mapped {
 
     /// angel-niri: whether this window is minimized (kept out of the layout).
     is_minimized: bool,
+    /// angel-niri: selected in the shell to keep drawing while hidden.
+    keep_running: bool,
     /// angel-niri: nobody sees it now (another workspace shown, out of the view, under a
     /// fullscreen window): Suspended like a minimized one, unless it is being cast.
     is_hidden: bool,
@@ -326,6 +328,7 @@ impl Mapped {
             is_active_in_column: true,
             is_floating: false,
             is_minimized: false,
+            keep_running: false,
             is_hidden: false,
             behind_scene: false,
             render_behind_scene: false,
@@ -477,10 +480,28 @@ impl Mapped {
         }
     }
 
+    pub fn set_keep_running(&mut self, on: bool) {
+        if self.keep_running == on {
+            return;
+        }
+        self.keep_running = on;
+        self.update_toplevel_suspension();
+        self.send_pending_configure();
+    }
+
+    pub fn offscreen_fps(&self) -> f64 {
+        self.rules()
+            .offscreen_fps
+            .max(if self.keep_running { 30. } else { 0. })
+    }
+
     fn update_toplevel_suspension(&self) {
         self.toplevel().with_pending_state(|state| {
             // satellite passes it on to X11 apps as _NET_WM_STATE_HIDDEN
-            if (self.is_minimized || self.is_hidden) && !self.is_window_cast_target {
+            if (self.is_minimized || self.is_hidden)
+                && !self.is_window_cast_target
+                && !self.keep_running
+            {
                 state.states.set(xdg_toplevel::State::Suspended);
             } else {
                 state.states.unset(xdg_toplevel::State::Suspended);

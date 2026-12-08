@@ -268,6 +268,8 @@ pub struct Niri {
 
     /// angel-niri: windows asked to minimize, waiting for the shell to take them (minimize.rs).
     pub minimize_pending: HashSet<u64>,
+    /// angel-niri: exact app ids allowed to keep drawing while hidden.
+    pub background_apps: HashSet<String>,
 
     /// angel-niri: the outputs but the active one redraw at most this often (game.rs).
     pub background_fps: Option<u32>,
@@ -2992,6 +2994,7 @@ impl Niri {
             output_state: HashMap::new(),
             unmapped_windows: HashMap::new(),
             minimize_pending: HashSet::new(),
+            background_apps: HashSet::new(),
             background_fps: None,
             background_keep: None,
             tearing_output: None,
@@ -4932,6 +4935,11 @@ impl Niri {
 
         let config = self.config.borrow();
         self.layout.with_windows_mut(|mapped, _output| {
+            mapped.set_keep_running(
+                mapped
+                    .app_id()
+                    .is_some_and(|app| self.background_apps.contains(&app)),
+            );
             mapped.update_tiled_state(config.prefer_no_csd);
         });
         drop(config);
@@ -6474,7 +6482,7 @@ impl Niri {
             // Don't check if the window is actually invisible for simplicity, also so that the
             // window doesn't drop to 1 FPS every time it's made visible and then invisible again,
             // due to waiting for the slowed-down throttle timer.
-            let fps = mapped.rules().offscreen_fps;
+            let fps = mapped.offscreen_fps();
             if fps > 0. {
                 throttle_fps = f64::max(throttle_fps, fps);
 

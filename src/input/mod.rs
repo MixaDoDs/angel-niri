@@ -1281,6 +1281,12 @@ impl State {
                 }
                 self.niri.queue_redraw_all();
             }
+            Action::SetBackgroundApps(apps) => {
+                self.niri.background_apps =
+                    apps.into_iter().filter(|app| !app.is_empty()).collect();
+                self.niri.refresh_window_states();
+                self.niri.send_throttle_frame_callbacks();
+            }
             Action::SetRememberWindows(on) => {
                 self.niri.set_remember_windows(on);
             }

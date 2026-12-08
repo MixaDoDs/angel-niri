@@ -590,6 +590,12 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
         on: bool,
     },
+    /// Keep these exact app ids drawing while minimized or hidden (angel-niri).
+    SetBackgroundApps {
+        /// The complete allowlist; an empty list restores normal suspension.
+        #[cfg_attr(feature = "clap", arg(long, value_delimiter = ','))]
+        apps: Vec<String>,
+    },
     /// Pin where a program's first window opens, or forget it (angel-niri).
     ///
     /// Its first window opens on that output and workspace, floating or not, and the view goes
