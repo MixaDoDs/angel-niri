@@ -4802,7 +4802,11 @@ impl<W: LayoutElement> Layout<W> {
                 move_.magnet = Point::from((0., 0.));
                 if move_.is_floating && !self.overview_open && move_.snap.is_none() {
                     if let Some(mon) = self.monitor_for_output(&move_.output) {
-                        let gaps = self.options.layout.gaps;
+                        let gaps = if crate::stacking_title::desktop10() {
+                            0.
+                        } else {
+                            self.options.layout.gaps
+                        };
                         // where it lands if let go now (as interactive_move_end reckons)
                         let pos = move_.tile_render_location(1.) - move_.tile.wobble_offset();
                         move_.magnet = crate::magnet::pull(

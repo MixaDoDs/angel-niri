@@ -217,13 +217,18 @@ pub const SNAP_BAR: f64 = 80.;
 const SNAP_EDGE: f64 = 8.;
 
 /// Where a window dragged with the pointer at `pos` (within an output of `size`) snaps when let
-/// go: to the left or right edge, a half; into a corner (an edge in its top or bottom quarter), a
-/// quarter; to the top edge, the whole working area.
+/// go: to a side, a half; into a corner, a quarter; to the top edge, the whole working area.
 pub fn snap_at(pos: Point<f64, Logical>, size: Size<f64, Logical>) -> Option<Snap> {
     let left = pos.x < SNAP_EDGE;
     let right = pos.x > size.w - SNAP_EDGE;
-    let upper = pos.y < size.h / 4.;
-    let lower = pos.y > size.h * 3. / 4.;
+    // Keep most of each side for halves. The bottom corner accounts for the taskbar.
+    let corner = if crate::stacking_title::desktop10() {
+        48_f64.min(size.h / 4.)
+    } else {
+        size.h / 4.
+    };
+    let upper = pos.y < corner;
+    let lower = pos.y > size.h - corner;
     Some(match (left, right) {
         (true, _) if upper => Snap::TopLeft,
         (true, _) if lower => Snap::BottomLeft,
@@ -996,6 +1001,19 @@ mod tests {
         assert_eq!(at(1919., 1000.), Some(Snap::BottomRight));
         assert_eq!(at(960., 2.), Some(Snap::Maximized));
         assert_eq!(at(960., 540.), None);
+    }
+
+    #[test]
+    fn desktop10_drag_near_the_side_prefers_halves_except_at_corners() {
+        crate::stacking_title::set_style("desktop10-dark");
+        let size = Size::from((1920., 1080.));
+        let at = |x, y| snap_at(Point::from((x, y)), size);
+        assert_eq!(at(2., 100.), Some(Snap::Left));
+        assert_eq!(at(1919., 1000.), Some(Snap::Right));
+        assert_eq!(at(2., 12.), Some(Snap::TopLeft));
+        assert_eq!(at(1919., 1068.), Some(Snap::BottomRight));
+        assert_eq!(at(960., 2.), Some(Snap::Maximized));
+        crate::stacking_title::set_style("win98");
     }
 
     #[test]
