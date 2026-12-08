@@ -4073,10 +4073,17 @@ impl<W: LayoutElement> Layout<W> {
 
         // angel-niri (stacking.rs): in Desktop a window going full screen gets a workspace of its
         // own right after its own, like a Mac; back from full screen it returns where it was.
+        // Desktop 10 keeps it on its desk, as Windows does: a game going full screen and back
+        // (alt-tab, a resolution change) must not leave desks behind.
         let from = self.fullscreen_from.iter().position(|(win, _)| win == id);
         let pending = (self.windows())
             .any(|(_, win)| win.id() == id && win.pending_sizing_mode().is_fullscreen());
-        if is_fullscreen && from.is_none() && !pending && crate::stacking::on() {
+        if is_fullscreen
+            && from.is_none()
+            && !pending
+            && crate::stacking::on()
+            && !crate::stacking_title::desktop10()
+        {
             self.fullscreen_onto_own_workspace(id);
         }
 

@@ -5209,6 +5209,46 @@ fn desktop10_stacking_keeps_windows_on_their_desks() {
 }
 
 #[test]
+fn desktop10_fullscreen_stays_on_its_desk() {
+    for desktop10 in [false, true] {
+        crate::stacking_title::set_style(if desktop10 { "desktop10-dark" } else { "mac" });
+        let mut layout = Layout::default();
+        check_ops_on_layout(
+            &mut layout,
+            [
+                Op::AddOutput(1),
+                Op::AddWindow {
+                    params: TestWindowParams::new(1),
+                },
+                Op::AddWindow {
+                    params: TestWindowParams::new(2),
+                },
+            ],
+        );
+        layout.set_stacking(true, false);
+        let desks = |l: &Layout<TestWindow>| l.workspaces().count();
+        let desk_of = |l: &Layout<TestWindow>| {
+            l.workspaces()
+                .find(|(_, _, ws)| ws.has_window(&2))
+                .map(|(_, i, _)| i)
+                .unwrap()
+        };
+        let (before, at) = (desks(&layout), desk_of(&layout));
+        layout.set_fullscreen(&2, true);
+        if desktop10 {
+            assert_eq!(desk_of(&layout), at, "desktop10: full screen changed desks");
+            assert_eq!(desks(&layout), before, "desktop10: a desk was added");
+        } else {
+            assert_eq!(desk_of(&layout), at + 1, "mac: a desk of its own");
+        }
+        layout.set_fullscreen(&2, false);
+        assert_eq!(desk_of(&layout), at);
+    }
+    crate::stacking_title::set_style("");
+    crate::stacking::set_flag(false);
+}
+
+#[test]
 fn desktop10_show_desktop_toggles_all_active_outputs() {
     let mut layout = Layout::default();
     check_ops_on_layout(
