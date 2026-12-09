@@ -40,7 +40,7 @@ use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderEleme
 use crate::render_helpers::texture::TextureRenderElement;
 use crate::render_helpers::xray::{Xray, XrayPos};
 use crate::render_helpers::{RenderCtx, RenderTarget};
-use crate::stacking_title::{self, FramePart, TitleBar, TITLE_HEIGHT};
+use crate::stacking_title::{self, title_height, FramePart, TitleBar};
 use crate::utils::transaction::Transaction;
 use crate::utils::{
     baba_is_float_offset, ensure_min_max_size, round_logical_in_physical,
@@ -1203,7 +1203,7 @@ impl<W: LayoutElement> Tile<W> {
 
     pub fn title_height(&self) -> f64 {
         if self.is_titled() {
-            TITLE_HEIGHT
+            title_height()
         } else {
             0.
         }
@@ -1211,7 +1211,7 @@ impl<W: LayoutElement> Tile<W> {
 
     pub(super) fn normal_title_height(&self) -> f64 {
         if self.titled_when(SizingMode::Normal) {
-            TITLE_HEIGHT
+            title_height()
         } else {
             0.
         }
@@ -1526,7 +1526,7 @@ impl<W: LayoutElement> Tile<W> {
         // angel-niri: the area holds the title bar too, the window gets the rest under it
         let mut size = size;
         if self.titled_when(SizingMode::Maximized) {
-            size.h = f64::max(1., size.h - TITLE_HEIGHT);
+            size.h = f64::max(1., size.h - title_height());
         }
         let size = size.to_i32_round();
         let rules = self.window.rules();
@@ -1667,7 +1667,12 @@ impl<W: LayoutElement> Tile<W> {
             let width = self.animated_tile_size().w;
             let title = self.window.title().unwrap_or_default();
             let app_id = self.window.app_id().unwrap_or_default();
-            let color = self.options.layout.focus_ring.active_color;
+            // Desktop 10 has no focus ring: the accent is the active border's
+            let color = if stacking_title::desktop10() {
+                self.options.layout.border.active_color
+            } else {
+                self.options.layout.focus_ring.active_color
+            };
             let buffer = self.title_bar.borrow_mut().texture(
                 ctx.renderer.as_gles_renderer(),
                 &title,

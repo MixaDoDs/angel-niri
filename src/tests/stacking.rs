@@ -385,7 +385,7 @@ fn check_stacking_maximize_during_fullscreen(original_size: (u16, u16)) {
 
     let window = floating(&mut f)[0].clone();
     let original_workspace = f.niri().layout.active_workspace().unwrap().id();
-    let title_height = crate::stacking_title::TITLE_HEIGHT as u16;
+    let title_height = crate::stacking_title::title_height() as u16;
 
     f.client(id).window(&surface).set_fullscreen(None);
     f.double_roundtrip(id);

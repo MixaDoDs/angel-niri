@@ -40,8 +40,23 @@ use crate::utils::ResizeEdge;
 /// One art pixel of the pixel skins, in logical pixels.
 const ART: f64 = 2.;
 
-/// Height of a window's title bar: twelve art pixels.
-pub const TITLE_HEIGHT: f64 = 12. * ART;
+/// Height of a pixel skin's title bar: twelve art pixels.
+const PIXEL_TITLE_HEIGHT: f64 = 12. * ART;
+
+/// Height of Windows 11's title bar, Desktop 10's.
+const D10_TITLE_HEIGHT: f64 = 32.;
+
+/// Width of one of Windows' caption buttons, Desktop 10's.
+const D10_CELL: f64 = 46.;
+
+/// Height of a window's title bar in the current style.
+pub fn title_height() -> f64 {
+    if desktop10() {
+        D10_TITLE_HEIGHT
+    } else {
+        PIXEL_TITLE_HEIGHT
+    }
+}
 
 /// How far outside its window the pointer grabs an edge to resize it.
 pub const GRAB: f64 = 6.;
@@ -56,6 +71,7 @@ thread_local! {
     static FONT: RefCell<String> = const { RefCell::new(String::new()) };
     static MAC: Cell<bool> = const { Cell::new(false) };
     static SMOOTH: Cell<bool> = const { Cell::new(false) };
+    static ACCENT_TITLE: Cell<bool> = const { Cell::new(false) };
     static LIGHT_THEME: Cell<bool> = const { Cell::new(false) };
     static RIGHT: Cell<bool> = const { Cell::new(false) };
     static KEYS: Cell<bool> = const { Cell::new(false) };
@@ -80,6 +96,13 @@ fn keys() -> bool {
     KEYS.with(Cell::get)
 }
 
+/// Desktop 10: the active bar in the focus ring's colour (Windows' «Show accent colour on title
+/// bars»), else white or dark (`--title-accent`).
+pub fn set_accent(accent: bool) {
+    ACCENT_TITLE.with(|cell| cell.set(accent));
+}
+
+/// `desktop10-light` / `desktop10-dark`: Windows 11's bars, white or dark.
 pub fn set_style(style: &str) -> bool {
     LIGHT_THEME.with(|cell| cell.set(matches!(style, "light" | "desktop10-light")));
     MAC.with(|cell| cell.set(style == "mac"));
@@ -162,14 +185,26 @@ const CELL: f64 = 12.;
 /// the edge; the pixel skins' are cells (`CELL`).
 fn buttons(width: f64, right: bool, mac: bool) -> [(FramePart, Rectangle<f64, Logical>); 3] {
     let edge = (width / ART).floor() * ART;
+    let d10 = desktop10() && !mac;
     let rect = |i: f64| {
+        if d10 {
+            let x = if right {
+                width.floor() - D10_CELL * (3. - i)
+            } else {
+                D10_CELL * i
+            };
+            return Rectangle::new(Point::from((x, 0.)), Size::from((D10_CELL, D10_TITLE_HEIGHT)));
+        }
         if !mac {
             let x = if right {
                 edge - CELL * (3. - i) * ART
             } else {
                 CELL * i * ART
             };
-            return Rectangle::new(Point::from((x, 0.)), Size::from((CELL * ART, TITLE_HEIGHT)));
+            return Rectangle::new(
+                Point::from((x, 0.)),
+                Size::from((CELL * ART, PIXEL_TITLE_HEIGHT)),
+            );
         }
         let x = if right {
             edge - (10. + PITCH * (2. - i)) * ART
@@ -237,7 +272,7 @@ pub fn frame_part(
         return Some(FramePart::Edge(edges));
     }
 
-    if y >= TITLE_HEIGHT {
+    if y >= title_height() {
         return None;
     }
     let part = buttons(w, right(), mac())
@@ -265,6 +300,7 @@ struct Look {
     icon: bool,
     mac: bool,
     smooth: bool,
+    accent: bool,
     light: bool,
     right: bool,
     keys: bool,
@@ -333,6 +369,7 @@ impl TitleBar {
             icon,
             mac: mac(),
             smooth: SMOOTH.with(Cell::get),
+            accent: ACCENT_TITLE.with(Cell::get),
             light: light(),
             right: right(),
             keys: keys(),
@@ -418,6 +455,9 @@ const KEY_GLYPHS: [[&str; 6]; 3] = [
 /// Windows' red under the close button the pointer is over.
 const CLOSE_RED: [f64; 3] = [0.91, 0.25, 0.22];
 
+/// Windows 11's, #c42b1c.
+const D10_CLOSE_RED: [f64; 3] = [0.769, 0.169, 0.11];
+
 /// The badges, six by six art pixels, as the shell's menu draws them (widgets/Icons.js arrowUp,
 /// allDesks): an arrow up (on top), two desks, the front one filled (on every workspace).
 const BADGES: [[&str; 6]; 2] = [
@@ -436,7 +476,12 @@ fn draw(
     icon: Option<PathBuf>,
 ) -> anyhow::Result<TextureBuffer<GlesTexture>> {
     let width = look.width.max(1);
-    let height = ((TITLE_HEIGHT * scale).round() as i32).max(1);
+    let logical_height = if look.smooth && !look.mac {
+        D10_TITLE_HEIGHT
+    } else {
+        PIXEL_TITLE_HEIGHT
+    };
+    let height = ((logical_height * scale).round() as i32).max(1);
     // one art pixel in physical pixels, never blurred over two
     let ap = (ART * scale).round().max(1.);
 
@@ -444,6 +489,20 @@ fn draw(
         let bg = if look.active { [0.91; 3] } else { [0.96; 3] };
         let text = if look.active { [0.15; 3] } else { [0.4; 3] };
         (bg, text, Some([0.78; 3]))
+    } else if look.smooth {
+        // Windows 11: white by day, dark at night; the active bar in the accent when asked for;
+        // an inactive bar's text and glyphs grey
+        let [r, g, b, _] = color.to_array_unpremul().map(f64::from);
+        let plain = if look.light { WHITE } else { [0.125; 3] };
+        let bg = if look.active && look.accent {
+            [r, g, b]
+        } else if look.active || look.light {
+            plain
+        } else {
+            [0.17; 3]
+        };
+        let text = if look.active { ink(bg) } else { [0.6; 3] };
+        (bg, text, None)
     } else {
         let [r, g, b, _] = color.to_array_unpremul().map(f64::from);
         let accent = [r, g, b];
@@ -531,9 +590,9 @@ fn draw(
             };
             if hover {
                 let plate = if part == FramePart::Close {
-                    CLOSE_RED
+                    D10_CLOSE_RED
                 } else {
-                    mix(bg, text, 0.18)
+                    mix(bg, self::ink(bg), 0.1)
                 };
                 rect(
                     &cr,
@@ -546,9 +605,15 @@ fn draw(
             }
             let cx = (button.loc.x + button.size.w / 2.) * scale;
             let cy = (button.loc.y + button.size.h / 2.) * scale;
-            let d = 4.5 * scale;
+            // Segoe Fluent's ChromeClose / ChromeMinimize / ChromeMaximize: ten pixels, one thin,
+            // on whole pixels so the line stays sharp
+            let d = 5. * scale;
+            let (cx, cy) = (cx.round(), cy.round());
+            let line = scale.round().max(1.);
+            let half = if line as i64 % 2 == 1 { 0.5 } else { 0. };
+            let (cx, cy) = (cx - half, cy - half);
             cr.set_source_rgb(ink[0], ink[1], ink[2]);
-            cr.set_line_width(scale.max(1.));
+            cr.set_line_width(line);
             match part {
                 FramePart::Close => {
                     cr.move_to(cx - d, cy - d);
@@ -753,16 +818,33 @@ fn draw(
             .map_err(|err| debug!("no title icon from {path:?}: {err:?}"))
             .ok()
     });
-    let icon_size = 8. * ap;
+    // Desktop 10: as Windows 11, a 16 px icon twelve from the edge and the title after it, on
+    // the side away from the buttons
+    let d10 = look.smooth && !look.mac;
+    let icon_size = if d10 {
+        (16. * scale).round()
+    } else {
+        8. * ap
+    };
     let icon_room = if icon.is_some() {
-        icon_size + 2. * ap
+        icon_size + if d10 { (8. * scale).round() } else { 2. * ap }
     } else {
         0.
     };
     // clear of the buttons: three cells of the pixel skins, the Mac's lights; with the shell's
     // notch over the middle, in the wider part beside it
     let margin = (38. * ap).min(f64::from(width) / 2.);
-    let (mut lo, mut hi) = (margin, f64::from(width) - margin);
+    let (mut lo, mut hi) = if d10 {
+        let cells = (3. * D10_CELL * scale).round();
+        let pad = (12. * scale).round();
+        if look.right {
+            (pad, (f64::from(width) - cells - pad).max(pad))
+        } else {
+            (cells + pad, (f64::from(width) - pad).max(cells + pad))
+        }
+    } else {
+        (margin, f64::from(width) - margin)
+    };
     if let Some((x0, x1)) = look.notch {
         let gap = 4. * ap;
         let (x0, x1) = (f64::from(x0) - gap, f64::from(x1) + gap);
@@ -776,17 +858,30 @@ fn draw(
     layout.set_width((text_room * f64::from(pangocairo::pango::SCALE)) as i32);
     layout.set_text(&look.title);
     let (text_width, text_height) = layout.pixel_size();
-    let left = (lo + (hi - lo - icon_room - f64::from(text_width)) / 2.)
-        .max(lo)
-        .round();
+    let left = if d10 {
+        lo
+    } else {
+        (lo + (hi - lo - icon_room - f64::from(text_width)) / 2.)
+            .max(lo)
+            .round()
+    };
 
     if let Some(icon) = icon {
         let (iw, ih) = (f64::from(icon.width()), f64::from(icon.height()));
         cr.save()?;
-        cr.translate(left, 2. * ap);
+        let top = if d10 {
+            ((f64::from(height) - icon_size) / 2.).round()
+        } else {
+            2. * ap
+        };
+        cr.translate(left, top);
         cr.scale(icon_size / iw.max(1.), icon_size / ih.max(1.));
         cr.set_source_surface(&icon, 0., 0.)?;
-        cr.source().set_filter(cairo::Filter::Nearest);
+        cr.source().set_filter(if d10 {
+            cairo::Filter::Good
+        } else {
+            cairo::Filter::Nearest
+        });
         cr.paint()?;
         cr.restore()?;
     }

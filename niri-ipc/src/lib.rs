@@ -525,7 +525,8 @@ pub enum Action {
         /// Look of the title bars: `win98` (the pixel bars: three round buttons on the left, the
         /// icon and title in the middle), `light` (the same for a light theme: the inactive bars
         /// pale) or `mac` (Mac colours on a light grey bar, drawn smooth: round lights, round top
-        /// corners). `desktop10-light` and `desktop10-dark` use smooth title text and glyph buttons.
+        /// corners). `desktop10-light` and `desktop10-dark` are Windows 11's bars: 32 px, white or dark, the icon and
+        /// title on the left, 46 px caption buttons.
         /// Kept as it was if not given.
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
@@ -563,6 +564,11 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         #[serde(default)]
         button_look: Option<String>,
+        /// Desktop 10: the active title bar in the focus ring's colour (Windows' «Show accent
+        /// colour on title bars»), else white or dark. Kept as it was if not given.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        title_accent: Option<bool>,
         /// Gather unnamed workspaces into the first workspace when entering stacking (default true).
         #[serde(default = "default_true")]
         #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]

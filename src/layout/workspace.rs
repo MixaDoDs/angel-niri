@@ -2183,7 +2183,7 @@ impl<W: LayoutElement> Workspace<W> {
             {
                 // The size with the title bar it will get, which goes above the window.
                 let title = if removed.tile.window().has_ssd() {
-                    crate::stacking_title::TITLE_HEIGHT
+                    crate::stacking_title::title_height()
                 } else {
                     0.
                 };

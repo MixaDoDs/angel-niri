@@ -322,6 +322,7 @@ pub enum Action {
         Option<f64>,
         Option<String>,
         Option<String>,
+        Option<bool>,
         bool,
     ),
     #[knuffel(skip)]
@@ -763,6 +764,7 @@ impl From<niri_ipc::Action> for Action {
                 notch,
                 notch_outputs,
                 button_look,
+                title_accent,
                 gather,
             } => Self::SetStackingMode(
                 on,
@@ -774,6 +776,7 @@ impl From<niri_ipc::Action> for Action {
                 notch,
                 notch_outputs,
                 button_look,
+                title_accent,
                 gather,
             ),
             niri_ipc::Action::StackingArrow { direction, id } => Self::StackingArrow(direction, id),

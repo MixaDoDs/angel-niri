@@ -1345,6 +1345,7 @@ impl State {
                 notch,
                 notch_outputs,
                 button_look,
+                title_accent,
                 gather,
             ) => {
                 if let Some(font) = title_font {
@@ -1367,6 +1368,9 @@ impl State {
                 }
                 if let Some(look) = button_look {
                     crate::stacking_title::set_keys(look == "keys");
+                }
+                if let Some(accent) = title_accent {
+                    crate::stacking_title::set_accent(accent);
                 }
                 if let Some(green) = green {
                     crate::stacking::set_green_fullscreen(green == "fullscreen");
