@@ -1671,7 +1671,13 @@ impl<W: LayoutElement> Tile<W> {
 
         // angel-niri (stacking_title.rs): the title bar, under the popups.
         if self.is_titled() {
-            let width = self.animated_tile_size().w;
+            // inside the border, as the window is: drawn from the tile's edge, it left a row of
+            // the border's width between the bar and the window, the desktop showing through
+            let inset = ((self.animated_tile_size().w - self.animated_window_size().w) / 2.)
+                .max(0.);
+            let inset = (inset * self.scale).round() / self.scale;
+            let location = location + Point::from((inset, inset));
+            let width = (self.animated_tile_size().w - 2. * inset).max(1.);
             let title = self.window.title().unwrap_or_default();
             let app_id = self.window.app_id().unwrap_or_default();
             // Desktop 10 has no focus ring: the accent is the active border's
