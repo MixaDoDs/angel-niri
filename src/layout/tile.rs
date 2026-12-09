@@ -93,6 +93,15 @@ pub struct Tile<W: LayoutElement> {
     /// the window starts out in the tiling layout.
     pub(super) floating_pos: Option<Point<f64, SizeFrac>>,
 
+    /// angel-niri (stacking.rs): the snap the tile had when it left the floating space (to be
+    /// minimized, or taken to another desk), with its place and size before it snapped and the
+    /// working area they were in, to snap again where it comes back.
+    pub(super) floating_snap: Option<(
+        crate::stacking::Snap,
+        Option<Rectangle<f64, Logical>>,
+        Rectangle<f64, Logical>,
+    )>,
+
     /// Currently selected preset width index when this tile is floating.
     pub(super) floating_preset_width_idx: Option<usize>,
 
@@ -269,6 +278,7 @@ impl<W: LayoutElement> Tile<W> {
             restore_to_floating: false,
             floating_window_size: None,
             floating_pos: None,
+            floating_snap: None,
             floating_preset_width_idx: None,
             floating_preset_height_idx: None,
             open_animation: None,
@@ -1173,10 +1183,7 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     fn titled_when(&self, mode: SizingMode) -> bool {
-        self.in_floating
-            && crate::stacking::on()
-            && !mode.is_fullscreen()
-            && self.window.has_ssd()
+        self.in_floating && crate::stacking::on() && !mode.is_fullscreen() && self.window.has_ssd()
     }
 
     /// angel-niri (desk_flags.rs): rolled up into its title bar — only a titled tile can.

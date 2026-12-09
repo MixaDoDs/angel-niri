@@ -502,7 +502,23 @@ pub fn remember_decoration(toplevel: &ToplevelSurface, mode: DecorationMode) {
 /// with no second set of buttons from niri (the owner's call, 25.10).
 // shortcut: a fixed list, nothing tells such an app apart over the protocol; a setting when a
 // second app needs it.
-const BARE_APPS: &[&str] = &["kitty"];
+// DaVinci Resolve (X11, through xwayland-satellite) opens frameless over the whole screen: no way
+// to move, minimize or close it but its menus.
+const BARE_APPS: &[&str] = &["kitty", "resolve"];
+
+/// Apps that ask to open fullscreen though they are meant as a window: while stacking they open
+/// maximized instead, under niri's title bar, as on Windows. Fullscreen asked later (their own
+/// toggle) is still fullscreen.
+const OPEN_MAXIMIZED: &[&str] = &["resolve"];
+
+/// Whether stacking opens the window maximized when it asks to open fullscreen.
+pub fn opens_maximized(toplevel: &ToplevelSurface) -> bool {
+    on() && crate::utils::with_toplevel_role(toplevel, |role| {
+        role.app_id
+            .as_deref()
+            .is_some_and(|id| OPEN_MAXIMIZED.contains(&id))
+    })
+}
 
 /// Whether stacking gives the window niri's title bar even though it asked to go without.
 pub fn forces_title(toplevel: &ToplevelSurface) -> bool {

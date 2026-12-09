@@ -206,6 +206,82 @@ fn stacking_maximize_stays_floating() {
     assert_eq!(pos(&mut f), before);
 }
 
+// maximized, minimized and brought back, a window is still maximized and still knows the place
+// and size to go back to (it used to come back with nothing to go back to)
+#[test]
+fn stacking_minimize_keeps_the_size_from_before_maximize() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    let (win, surface) = open_surface(&mut f, id, 300, 200);
+    let pos = |f: &mut Fixture| {
+        let ws = f.niri().layout.active_workspace().unwrap();
+        let (tile, pos) = ws.floating().tiles_with_offsets().next().unwrap();
+        (pos, ws.floating().snap(&tile.window().window))
+    };
+    let before = pos(&mut f);
+
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(1920, 1080);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert_eq!(pos(&mut f).1, Some(crate::stacking::Snap::Maximized));
+
+    assert!(f.niri().layout.minimize_window(&win));
+    f.double_roundtrip(id);
+    assert!(f.niri().layout.unminimize_window(&win, true, None));
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(1920, 1080);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert_eq!(pos(&mut f).1, Some(crate::stacking::Snap::Maximized));
+    let _ = f.client(id).window(&surface).format_recent_configures();
+
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+    let configures = f.client(id).window(&surface).format_recent_configures();
+    assert!(configures.contains("size: 300 × 200"), "{configures}");
+    assert_eq!(pos(&mut f), before);
+}
+
+// DaVinci Resolve asks to open fullscreen and frameless: while stacking it opens maximized under
+// niri's title bar instead
+#[test]
+fn stacking_opens_resolve_maximized_with_a_title() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id("resolve");
+    window.set_fullscreen(None);
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    let configures = window.format_recent_configures();
+    assert!(!configures.contains("Fullscreen"), "{configures}");
+    window.attach_new_buffer();
+    window.set_size(1920, 1048);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let ws = f.niri().layout.active_workspace().unwrap();
+    let tile = ws.floating().tiles().next().expect("not floating");
+    assert_eq!(
+        ws.floating().snap(&tile.window().window),
+        Some(crate::stacking::Snap::Maximized)
+    );
+    assert!(
+        !tile.window().pending_sizing_mode().is_fullscreen(),
+        "fullscreen"
+    );
+}
+
 // dragged to the left edge, a window snaps to the left half; dragged off it, it gets its size
 // back
 #[test]
@@ -1164,7 +1240,10 @@ fn on_top_and_sticky_outside_stacking() {
     f.niri_state()
         .set_window_flags(Some(tiled_id), None, Some(true), Some(true));
     let (on_top, sticky, _) = flags(&mut f, &island);
-    assert!(on_top && sticky, "a floating window outside stacking took no flags");
+    assert!(
+        on_top && sticky,
+        "a floating window outside stacking took no flags"
+    );
     assert!(!flags(&mut f, &tiled).0, "a tiled window took on top");
     let shaded = (f.niri().layout.windows()).any(|(_, m)| m.window == island && m.shaded());
     assert!(!shaded, "shaded outside stacking");
@@ -1183,8 +1262,14 @@ fn on_top_and_sticky_outside_stacking() {
     assert!(flags(&mut f, &tiled).0);
     f.niri_state().clear_window_flags();
     set_stacking(&mut f, id, false);
-    assert!(flags(&mut f, &island).0 && flags(&mut f, &island).1, "the island lost its flags");
-    assert!(!flags(&mut f, &tiled).0, "a window back in its column stayed on top");
+    assert!(
+        flags(&mut f, &island).0 && flags(&mut f, &island).1,
+        "the island lost its flags"
+    );
+    assert!(
+        !flags(&mut f, &tiled).0,
+        "a window back in its column stayed on top"
+    );
 }
 
 // the shell's opacity goes over the rules' and back (the mini island, 24.11)
@@ -1242,8 +1327,15 @@ fn handle_above_moves_and_edges_pull() {
     f.double_roundtrip(id);
     f.niri_complete_animations();
     let p1 = pos(&mut f);
-    assert_eq!((p1.x - p0.x, p1.y - p0.y), (101., 100.), "it jumped to the pointer");
-    assert!(!f.niri().layout.grab_above, "the leave to hold above outlived its move");
+    assert_eq!(
+        (p1.x - p0.x, p1.y - p0.y),
+        (101., 100.),
+        "it jumped to the pointer"
+    );
+    assert!(
+        !f.niri().layout.grab_above,
+        "the leave to hold above outlived its move"
+    );
 
     // its left edge 10 px off the gap: against the gap
     let gaps = 16.; // niri's default
@@ -1419,8 +1511,10 @@ fn background_apps_ipc_replaces_allowlist() {
     let mut set = |apps: &[&str]| {
         let action: niri_ipc::Action = serde_json::from_value(serde_json::json!({
             "SetBackgroundApps": {"apps": apps}
-        })).unwrap();
-        f.niri_state().do_action(action.into(), false, InputTime::now());
+        }))
+        .unwrap();
+        f.niri_state()
+            .do_action(action.into(), false, InputTime::now());
     };
     set(&["org.example.Editor", "org.example.Editor", ""]);
     assert_eq!(f.niri().background_apps.len(), 1);
@@ -1428,7 +1522,9 @@ fn background_apps_ipc_replaces_allowlist() {
     assert!(!f.niri().background_apps.contains("org.example.Edit"));
     let action: niri_ipc::Action = serde_json::from_value(serde_json::json!({
         "SetBackgroundApps": {"apps": []}
-    })).unwrap();
-    f.niri_state().do_action(action.into(), false, InputTime::now());
+    }))
+    .unwrap();
+    f.niri_state()
+        .do_action(action.into(), false, InputTime::now());
     assert!(f.niri().background_apps.is_empty());
 }

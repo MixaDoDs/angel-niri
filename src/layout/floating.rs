@@ -553,9 +553,45 @@ impl<W: LayoutElement> FloatingSpace<W> {
             }
         });
 
-        let data = Data::new(self.working_area, &tile, pos);
+        let mut data = Data::new(self.working_area, &tile, pos);
+        // angel-niri (stacking.rs): it left snapped (minimized while maximized): it comes back
+        // snapped, still knowing the place and size to go back to.
+        let snapped = tile.floating_snap.take().filter(|_| crate::stacking::on());
+        if let Some((snap, unsnapped, area)) = snapped {
+            let rect = snap_rect(
+                self.output_name.as_deref(),
+                self.view_size.w,
+                &tile,
+                snap,
+                self.working_area,
+            );
+            request_tile_size(&mut tile, rect.size, false);
+            data.set_logical_pos(rect.loc);
+            data.snap = Some(snap);
+            data.unsnapped = unsnapped.map(|mut rect| {
+                // another monitor: the same place relative to its working area, fitting in it
+                if area != self.working_area {
+                    let wa = self.working_area;
+                    rect.loc += wa.loc - area.loc;
+                    rect.size.w = rect.size.w.min(wa.size.w);
+                    rect.size.h = rect.size.h.min(wa.size.h);
+                    rect.loc.x = rect
+                        .loc
+                        .x
+                        .clamp(wa.loc.x, wa.loc.x + wa.size.w - rect.size.w);
+                    rect.loc.y = rect
+                        .loc
+                        .y
+                        .clamp(wa.loc.y, wa.loc.y + wa.size.h - rect.size.h);
+                }
+                rect
+            });
+        }
         self.data.insert(idx, data);
         self.tiles.insert(idx, tile);
+        if let Some((snap, ..)) = snapped {
+            self.note_snap(idx, Some(snap));
+        }
 
         self.bring_up_descendants_of(idx);
         self.keep_on_top();
@@ -720,7 +756,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
         if tall {
             self.set_window_height(Some(id), SizeChange::SetProportion(100.), true);
         }
-        let fit: Size<f64, Logical> = Size::from((size.w.min(area.size.w), size.h.min(area.size.h)));
+        let fit: Size<f64, Logical> =
+            Size::from((size.w.min(area.size.w), size.h.min(area.size.h)));
         let pos = self.data[idx].logical_pos;
         let pos = Point::from((
             pos.x.clamp(area.loc.x, area.loc.x + area.size.w - fit.w),
@@ -833,6 +870,19 @@ impl<W: LayoutElement> FloatingSpace<W> {
         }
         // Store the floating position.
         tile.floating_pos = Some(data.pos);
+        // angel-niri (stacking.rs): and its snap, if it has one.
+        tile.floating_snap = data
+            .snap
+            .map(|snap| (snap, data.unsnapped, data.working_area));
+        // Snapped, its size is the part's: going back must give the size from before.
+        if let Some(rect) = data.unsnapped.filter(|_| data.snap.is_some()) {
+            if rect.size.w >= 2. && rect.size.h >= 2. {
+                tile.floating_window_size = Some(Size::from((
+                    tile.window_width_for_tile_width(rect.size.w).round() as i32,
+                    tile.window_height_for_tile_height(rect.size.h).round() as i32,
+                )));
+            }
+        }
 
         let width = ColumnWidth::Fixed(tile.tile_expected_or_current_size().w);
         RemovedTile {

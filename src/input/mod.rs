@@ -1367,7 +1367,7 @@ impl State {
                     crate::stacking_title::set_right(buttons == "right");
                 }
                 if let Some(look) = button_look {
-                    crate::stacking_title::set_keys(look == "keys");
+                    crate::stacking_title::set_button_look(&look);
                 }
                 if let Some(accent) = title_accent {
                     crate::stacking_title::set_accent(accent);

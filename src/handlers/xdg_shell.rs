@@ -676,6 +676,18 @@ impl XdgShellHandler for State {
         toplevel: ToplevelSurface,
         wl_output: Option<wl_output::WlOutput>,
     ) {
+        // angel-niri (stacking.rs): an app opening fullscreen that is meant as a window opens
+        // maximized, under a title bar.
+        if self
+            .niri
+            .unmapped_windows
+            .contains_key(toplevel.wl_surface())
+            && crate::stacking::opens_maximized(&toplevel)
+        {
+            self.maximize_request(toplevel);
+            return;
+        }
+
         let requested_output = wl_output.and_then(|o| self.niri.output_from_resource(&o));
 
         if let Some((mapped, current_output)) = self

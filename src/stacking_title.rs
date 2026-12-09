@@ -75,6 +75,18 @@ thread_local! {
     static LIGHT_THEME: Cell<bool> = const { Cell::new(false) };
     static RIGHT: Cell<bool> = const { Cell::new(false) };
     static KEYS: Cell<bool> = const { Cell::new(false) };
+    static D10_BUTTONS: Cell<D10Buttons> = const { Cell::new(D10Buttons::Win10) };
+}
+
+/// Desktop 10's caption buttons (`--button-look win10|win11|angel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum D10Buttons {
+    /// Windows 10's: Segoe MDL2's thin square glyphs, #e81123 under the pointer on close.
+    Win10,
+    /// Windows 11's: Segoe Fluent's, the maximize square rounded, softer plates, #c42b1c.
+    Win11,
+    /// angelOS's own: smaller glyphs, a stronger plate.
+    Angel,
 }
 
 /// Whether the buttons sit on the right (`--title-buttons right`), the badges then on the left.
@@ -94,6 +106,17 @@ pub fn set_keys(keys: bool) {
 
 fn keys() -> bool {
     KEYS.with(Cell::get)
+}
+
+/// `--button-look`: `keys` / `glyphs` for the pixel skins, `win10` / `win11` / `angel` for
+/// Desktop 10's buttons; each family keeps the other's choice.
+pub fn set_button_look(look: &str) {
+    match look {
+        "win10" => D10_BUTTONS.with(|cell| cell.set(D10Buttons::Win10)),
+        "win11" => D10_BUTTONS.with(|cell| cell.set(D10Buttons::Win11)),
+        "angel" => D10_BUTTONS.with(|cell| cell.set(D10Buttons::Angel)),
+        _ => set_keys(look == "keys"),
+    }
 }
 
 /// Desktop 10: the active bar in the focus ring's colour (Windows' «Show accent colour on title
@@ -193,7 +216,10 @@ fn buttons(width: f64, right: bool, mac: bool) -> [(FramePart, Rectangle<f64, Lo
             } else {
                 D10_CELL * i
             };
-            return Rectangle::new(Point::from((x, 0.)), Size::from((D10_CELL, D10_TITLE_HEIGHT)));
+            return Rectangle::new(
+                Point::from((x, 0.)),
+                Size::from((D10_CELL, D10_TITLE_HEIGHT)),
+            );
         }
         if !mac {
             let x = if right {
@@ -304,6 +330,7 @@ struct Look {
     light: bool,
     right: bool,
     keys: bool,
+    d10_buttons: D10Buttons,
     hover: Option<FramePart>,
     on_top: bool,
     sticky: bool,
@@ -373,6 +400,7 @@ impl TitleBar {
             light: light(),
             right: right(),
             keys: keys(),
+            d10_buttons: D10_BUTTONS.with(Cell::get),
             hover,
             on_top: extras.on_top,
             sticky: extras.sticky,
@@ -457,6 +485,9 @@ const CLOSE_RED: [f64; 3] = [0.91, 0.25, 0.22];
 
 /// Windows 11's, #c42b1c.
 const D10_CLOSE_RED: [f64; 3] = [0.769, 0.169, 0.11];
+
+/// Windows 10's, #e81123.
+const W10_CLOSE_RED: [f64; 3] = [0.91, 0.067, 0.137];
 
 /// The badges, six by six art pixels, as the shell's menu draws them (widgets/Icons.js arrowUp,
 /// allDesks): an arrow up (on top), two desks, the front one filled (on every workspace).
@@ -588,11 +619,17 @@ fn draw(
             } else {
                 text
             };
+            let style = look.d10_buttons;
             if hover {
-                let plate = if part == FramePart::Close {
-                    D10_CLOSE_RED
-                } else {
-                    mix(bg, self::ink(bg), 0.1)
+                // Windows 10: black (white on a dark bar) at a tenth; Windows 11's are fainter;
+                // angelOS's stronger
+                let plate = match (part, style) {
+                    (FramePart::Close, D10Buttons::Win10) => W10_CLOSE_RED,
+                    (FramePart::Close, D10Buttons::Win11) => D10_CLOSE_RED,
+                    (FramePart::Close, D10Buttons::Angel) => CLOSE_RED,
+                    (_, D10Buttons::Win10) => mix(bg, self::ink(bg), 0.1),
+                    (_, D10Buttons::Win11) => mix(bg, self::ink(bg), 0.06),
+                    (_, D10Buttons::Angel) => mix(bg, text, 0.18),
                 };
                 rect(
                     &cr,
@@ -605,9 +642,9 @@ fn draw(
             }
             let cx = (button.loc.x + button.size.w / 2.) * scale;
             let cy = (button.loc.y + button.size.h / 2.) * scale;
-            // Segoe Fluent's ChromeClose / ChromeMinimize / ChromeMaximize: ten pixels, one thin,
-            // on whole pixels so the line stays sharp
-            let d = 5. * scale;
+            // Segoe MDL2's / Fluent's ChromeClose / ChromeMinimize / ChromeMaximize: ten pixels,
+            // one thin, on whole pixels so the line stays sharp; angelOS's nine
+            let d = if style == D10Buttons::Angel { 4.5 } else { 5. } * scale;
             let (cx, cy) = (cx.round(), cy.round());
             let line = scale.round().max(1.);
             let half = if line as i64 % 2 == 1 { 0.5 } else { 0. };
@@ -624,6 +661,18 @@ fn draw(
                 FramePart::Minimize => {
                     cr.move_to(cx - d, cy);
                     cr.line_to(cx + d, cy);
+                }
+                // Windows 11's square has round corners
+                _ if style == D10Buttons::Win11 => {
+                    let r = (1.5 * scale).min(d);
+                    let (x0, y0, x1, y1) = (cx - d, cy - d, cx + d, cy + d);
+                    let pi = std::f64::consts::PI;
+                    cr.new_sub_path();
+                    cr.arc(x1 - r, y0 + r, r, -pi / 2., 0.);
+                    cr.arc(x1 - r, y1 - r, r, 0., pi / 2.);
+                    cr.arc(x0 + r, y1 - r, r, pi / 2., pi);
+                    cr.arc(x0 + r, y0 + r, r, pi, 1.5 * pi);
+                    cr.close_path();
                 }
                 _ => cr.rectangle(cx - d, cy - d, 2. * d, 2. * d),
             }
@@ -734,7 +783,7 @@ fn draw(
     // buttons' plates
     // the Mac look: the window's own radius, round, as its body's would be without the bar
     let mac_radius = f64::from(f32::from_bits(look.radius)) * scale;
-    if look.mac && mac_radius > 0. {
+    if (look.mac || look.smooth) && mac_radius > 0. {
         let (w, h) = (f64::from(width), f64::from(height));
         let r = mac_radius.min(w / 2.).min(h);
         cr.set_operator(cairo::Operator::Clear);
@@ -759,7 +808,7 @@ fn draw(
         cr.set_operator(cairo::Operator::Over);
     }
     let corner = f64::from(f32::from_bits(look.corners)) * scale;
-    if corner > 0. && !look.mac {
+    if corner > 0. && !look.mac && !look.smooth {
         let step = corner.round().max(1.);
         cr.set_operator(cairo::Operator::Clear);
         for i in 0..2 {
@@ -821,11 +870,7 @@ fn draw(
     // Desktop 10: as Windows 11, a 16 px icon twelve from the edge and the title after it, on
     // the side away from the buttons
     let d10 = look.smooth && !look.mac;
-    let icon_size = if d10 {
-        (16. * scale).round()
-    } else {
-        8. * ap
-    };
+    let icon_size = if d10 { (16. * scale).round() } else { 8. * ap };
     let icon_room = if icon.is_some() {
         icon_size + if d10 { (8. * scale).round() } else { 2. * ap }
     } else {
