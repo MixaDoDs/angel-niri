@@ -1560,6 +1560,10 @@ impl State {
             Action::FocusWindow(id) => {
                 let id = MappedId::specific(id);
                 if let Some(window) = self.niri.find_window_by_id(id) {
+                    // It takes the keyboard from an on-demand layer (a clicked taskbar), as
+                    // focusing a column does: the window gets activated. Apps that minimized
+                    // themselves (Chromium, Electron, Qt) stay asleep until they are activated.
+                    self.niri.layer_shell_on_demand_focus = None;
                     self.focus_window(&window);
                 } else {
                     // A minimized window comes back focused.

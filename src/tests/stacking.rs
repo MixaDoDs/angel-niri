@@ -1331,6 +1331,86 @@ fn background_apps_keep_minimized_windows_running() {
         .contains(&State::Suspended));
 }
 
+// The taskbar (an on-demand layer) was clicked, then the shell restores a minimized window the
+// way services/Minimize.qml does: MoveWindowToWorkspace without focus, then FocusWindow. The
+// window comes back activated, else an app that minimized itself stays asleep until clicked.
+#[test]
+fn focus_window_takes_keyboard_from_on_demand_layer() {
+    use smithay::backend::input::InputTime;
+    use smithay::desktop::layer_map_for_output;
+    use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+    use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+    use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+        Anchor, KeyboardInteractivity,
+    };
+
+    use crate::tests::client::LayerConfigureProps;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1280, 720));
+    let id = f.add_client();
+    let (win, surface) = open_surface(&mut f, id, 400, 300);
+
+    let bar = f.client(id).create_layer(None, Layer::Top, "bar");
+    let bar_surface = bar.surface.clone();
+    bar.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Left | Anchor::Right | Anchor::Bottom),
+        size: Some((0, 40)),
+        kb_interactivity: Some(KeyboardInteractivity::OnDemand),
+        ..Default::default()
+    });
+    bar.commit();
+    f.roundtrip(id);
+    let bar = f.client(id).layer(&bar_surface);
+    bar.attach_new_buffer();
+    bar.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    // the click on the taskbar
+    let output = f.niri_output(1);
+    let layer = layer_map_for_output(&output)
+        .layers()
+        .next()
+        .unwrap()
+        .clone();
+    f.niri().layer_shell_on_demand_focus = Some(layer);
+    f.double_roundtrip(id);
+    assert!(!f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Activated));
+
+    assert!(f.niri().layout.minimize_window(&win));
+    f.double_roundtrip(id);
+
+    let (wid, ws) = {
+        let niri = f.niri();
+        let wid = niri.layout.minimized_windows().next().unwrap().id().get();
+        (wid, niri.layout.active_workspace().unwrap().id().get())
+    };
+    for action in [
+        serde_json::json!({"MoveWindowToWorkspace": {
+            "window_id": wid, "reference": {"Id": ws}, "focus": false
+        }}),
+        serde_json::json!({"FocusWindow": {"id": wid}}),
+    ] {
+        let action: niri_ipc::Action = serde_json::from_value(action).unwrap();
+        f.niri_state()
+            .do_action(action.into(), false, InputTime::now());
+    }
+    f.double_roundtrip(id);
+
+    assert!(f.niri().layer_shell_on_demand_focus.is_none());
+    assert!(f
+        .client(id)
+        .window(&surface)
+        .pending_configure
+        .states
+        .contains(&State::Activated));
+}
+
 #[test]
 fn background_apps_ipc_replaces_allowlist() {
     use smithay::backend::input::InputTime;
