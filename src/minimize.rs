@@ -267,6 +267,15 @@ impl State {
 
         let native = native();
         if native {
+            // the shell's switchers (Alt+Tab) show a minimized window by its last picture: it
+            // goes where they keep the ones they ask for, as it is now (the shell gets no
+            // snapshot of its own in this style)
+            let id = (self.niri.layout.windows())
+                .find(|(_, m)| &m.window == window)
+                .map(|(_, m)| m.id().get());
+            if let Some((id, path)) = id.and_then(|id| Some((id, preview_path(id)?))) {
+                self.snapshot_window(id, path);
+            }
             self.start_minimize_flight(window);
         } else if fade() {
             // `set-minimize-fade`: it goes the way a closing window does
@@ -441,6 +450,13 @@ impl State {
             }
         });
     }
+}
+
+/// Where the shell keeps a window's picture for its switchers:
+/// `$XDG_RUNTIME_DIR/angel-niri/preview/<id>.png` (angelOS's Alt+Tab asks SnapshotWindow there).
+fn preview_path(id: u64) -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+    Some(dir.join("angel-niri/preview").join(format!("{id}.png")))
 }
 
 /// The window as it looks on `output`, cut to its geometry: (width, height, RGBA pixels).
