@@ -409,6 +409,45 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
         on: bool,
     },
+    /// How windows minimize (angel-niri).
+    ///
+    /// Native: niri itself flies the window into its button on the shell's taskbar
+    /// ([`Action::SetMinimizeTargets`]) and back out of it alive, with no
+    /// [`Event::WindowMinimizeRequested`] and no wait for the shell. Off (the default), the shell
+    /// is told and animates the snapshot itself, as before.
+    #[cfg_attr(feature = "clap", clap(about = "Let niri animate minimizing itself"))]
+    SetMinimizeStyle {
+        /// Native (`true`) or handed to the shell (`false`, the default).
+        #[serde(default)]
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = false))]
+        native: bool,
+    },
+    /// Where each window minimizes to: its button on the shell's taskbar (angel-niri).
+    ///
+    /// Replaces the whole set. A window without a target (or with one on another output) flies to
+    /// the middle of the bottom edge of its own output.
+    #[cfg_attr(
+        feature = "clap",
+        clap(about = "Set where windows minimize to (their taskbar buttons)")
+    )]
+    SetMinimizeTargets {
+        /// The targets, a JSON array:
+        /// `[{"window_id":1,"output":"DP-1","x":10,"y":1040,"width":48,"height":40}]`.
+        // (fully qualified, so clap takes the whole array as one value)
+        #[cfg_attr(feature = "clap", arg(long = "json", value_parser = parse_minimize_targets))]
+        #[serde(default)]
+        targets: ::std::vec::Vec<MinimizeTarget>,
+    },
+    /// The shell has written the title bar icon of an app (angel-niri).
+    ///
+    /// Title bars of its windows read `$XDG_RUNTIME_DIR/angel-niri/title-icons/<app id>.png`
+    /// again now (they look for it only when they are first drawn and after this).
+    #[cfg_attr(feature = "clap", clap(about = "Reread the title bar icon of an app"))]
+    TitleIconReady {
+        /// App id of the windows (the icon's file name without `.png`).
+        #[cfg_attr(feature = "clap", arg(long))]
+        app_id: String,
+    },
     /// Keep a clean desk above the first one, numbered 0 (angel-niri).
     ///
     /// On, every monitor keeps an empty workspace above its first one; a window put there makes
@@ -3369,6 +3408,30 @@ impl OutputAction {
 
 fn default_true() -> bool {
     true
+}
+
+/// Where a window minimizes to (angel-niri, [`Action::SetMinimizeTargets`]): its button on the
+/// shell's taskbar, in logical pixels within `output`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MinimizeTarget {
+    /// Id of the window.
+    pub window_id: u64,
+    /// Name of the output the button is on.
+    pub output: String,
+    /// The button's x within the output.
+    pub x: i32,
+    /// The button's y within the output.
+    pub y: i32,
+    /// The button's width.
+    pub width: i32,
+    /// The button's height.
+    pub height: i32,
+}
+
+#[cfg(feature = "clap")]
+fn parse_minimize_targets(s: &str) -> Result<Vec<MinimizeTarget>, String> {
+    serde_json::from_str(s).map_err(|err| err.to_string())
 }
 
 fn default_desk_throw_strength() -> u8 {

@@ -44,6 +44,17 @@ enum GestureState {
     ViewOffset,
 }
 
+/// How far the pointer goes before a press on a window starts moving it, logical px. angel-niri
+/// (stacking.rs): stacking, every window floats and a drag only moves it (no view to scroll
+/// instead), so it starts as soon as on Windows (4 px, its SM_CXDRAG).
+pub fn start_distance() -> f64 {
+    if crate::stacking::on() {
+        4.
+    } else {
+        8.
+    }
+}
+
 impl MoveGrab {
     pub fn new(
         state: &mut State,
@@ -188,7 +199,8 @@ impl MoveGrab {
 
             // Check if the gesture moved far enough to decide.
             let c = self.new_location - self.start_data.location();
-            if c.x * c.x + c.y * c.y >= 8. * 8. {
+            let reach = start_distance();
+            if c.x * c.x + c.y * c.y >= reach * reach {
                 let is_floating = data
                     .niri
                     .layout

@@ -7,21 +7,29 @@
 //! where the window stands, so the shell can put the snapshot over the window and animate it into
 //! its dock. The shell then minimizes it with `minimize-window --now`. Nobody listening, or no
 //! answer in `HAND_OFF`: niri minimizes it itself.
+//!
+//! Native style (`set-minimize-style --native true`, Desktop 10): niri does it all, as Windows
+//! does. The window leaves the layout at once and a GPU snapshot of it flies into its button on
+//! the shell's taskbar (`set-minimize-targets`), shrinking and fading under the panel; brought
+//! back, the window itself (alive, not a snapshot) grows out of the button into its place. It
+//! keeps drawing a few frames a second for `AWAKE` before it is told it is Suspended, so a quick
+//! way back shows it as it is.
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use niri_ipc::Event;
+use niri_ipc::{Event, MinimizeTarget};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::reexports::calloop::channel;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::{Logical, Rectangle, Scale, Transform};
+use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::layout::workspace::WorkspaceId;
 use crate::layout::LayoutElement as _;
@@ -34,6 +42,104 @@ use crate::window::Mapped;
 
 /// How long a shell gets to take a window it was told about.
 const HAND_OFF: Duration = Duration::from_millis(600);
+
+/// Native style: how long the flight into the taskbar and back out of it takes.
+pub const FLIGHT_MS: u64 = 200;
+
+/// Native style: how long a minimized window keeps drawing before it is Suspended.
+pub const AWAKE: Duration = Duration::from_secs(10);
+
+/// Native style: how often a minimized window still awake is let draw.
+pub const AWAKE_FPS: f64 = 10.;
+
+thread_local! {
+    static NATIVE: Cell<bool> = const { Cell::new(false) };
+    static TARGETS: RefCell<Vec<MinimizeTarget>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `set-minimize-style`: whether niri animates minimizing itself (see the module docs).
+pub fn set_native(on: bool) {
+    NATIVE.set(on);
+}
+
+pub fn native() -> bool {
+    NATIVE.get()
+}
+
+/// `set-minimize-targets`: the taskbar buttons, the whole set.
+pub fn set_targets(targets: Vec<MinimizeTarget>) {
+    TARGETS.set(targets);
+}
+
+/// Where window `id` minimizes to on `output`: its button there, if the shell gave one.
+pub fn target(id: u64, output: &str) -> Option<Rectangle<f64, Logical>> {
+    TARGETS.with_borrow(|targets| {
+        targets
+            .iter()
+            .find(|t| t.window_id == id && t.output == output && t.width > 0 && t.height > 0)
+            .map(|t| {
+                Rectangle::new(
+                    Point::from((f64::from(t.x), f64::from(t.y))),
+                    Size::from((f64::from(t.width), f64::from(t.height))),
+                )
+            })
+    })
+}
+
+/// Where a window without a button minimizes to: the middle of the bottom edge of its output
+/// (`view`, its size).
+pub fn bottom_middle(view: Size<f64, Logical>) -> Rectangle<f64, Logical> {
+    let side = 48.;
+    Rectangle::new(
+        Point::from(((view.w - side) / 2., view.h - side)),
+        Size::from((side, side)),
+    )
+}
+
+/// A window of `size` as small as it fits into `target`, in its middle (the end of the flight;
+/// it keeps its shape).
+pub fn fit(size: Size<f64, Logical>, target: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    let s = if size.w > 0. && size.h > 0. {
+        f64::min(target.size.w / size.w, target.size.h / size.h)
+    } else {
+        0.
+    };
+    let fitted = size.upscale(s);
+    let loc = target.loc + (target.size.to_point() - fitted.to_point()).downscale(2.);
+    Rectangle::new(loc, fitted)
+}
+
+/// The way from `a` to `b` at `t` (0 .. 1).
+pub fn lerp(
+    a: Rectangle<f64, Logical>,
+    b: Rectangle<f64, Logical>,
+    t: f64,
+) -> Rectangle<f64, Logical> {
+    let mix = |x: f64, y: f64| x + (y - x) * t;
+    Rectangle::new(
+        Point::from((mix(a.loc.x, b.loc.x), mix(a.loc.y, b.loc.y))),
+        Size::from((mix(a.size.w, b.size.w), mix(a.size.h, b.size.h))),
+    )
+}
+
+/// Native style: the flight's curve.
+pub fn flight(clock: crate::animation::Clock) -> crate::animation::Animation {
+    crate::animation::Animation::ease(
+        clock,
+        0.,
+        1.,
+        0.,
+        FLIGHT_MS,
+        crate::animation::Curve::EaseOutCubic,
+    )
+}
+
+/// Native style: how much of the window shows `p` of the way into the taskbar (it fades towards
+/// the end, mostly).
+pub fn flight_alpha(p: f64) -> f32 {
+    let p = p.clamp(0., 1.);
+    (1. - p * p) as f32
+}
 
 impl State {
     /// Asks for the window to be minimized (see the module docs).
@@ -57,7 +163,7 @@ impl State {
             .ipc_server
             .as_ref()
             .is_some_and(|server| server.has_event_streams());
-        if !listened {
+        if !listened || native() {
             self.minimize_window(window);
             return;
         }
@@ -165,8 +271,11 @@ impl State {
     pub fn minimize_window(&mut self, window: &Window) {
         let was_active = self.niri.layout.focus().map(|m| &m.window) == Some(window);
 
-        // `set-minimize-fade`: it goes the way a closing window does
-        if fade() {
+        let native = native();
+        if native {
+            self.start_minimize_flight(window);
+        } else if fade() {
+            // `set-minimize-fade`: it goes the way a closing window does
             let output = self
                 .niri
                 .layout
@@ -194,6 +303,11 @@ impl State {
             self.niri.minimize_pending.remove(&mapped.1.id().get());
         }
 
+        // before it is told it is minimized, so it never hears Suspended meanwhile
+        if native {
+            self.keep_minimized_awake(window);
+        }
+
         if !self.niri.layout.minimize_window(window) {
             return;
         }
@@ -218,7 +332,20 @@ impl State {
             return false;
         }
 
-        self.niri.layout.start_open_animation_for_window(window);
+        if native() {
+            // out of its button, alive (it is no longer Suspended: set_minimized(false))
+            let from = self
+                .niri
+                .layout
+                .windows()
+                .find(|(_, m)| &m.window == window)
+                .and_then(|(mon, m)| target(m.id().get(), mon?.output_name()));
+            self.niri
+                .layout
+                .start_restore_animation_for_window(window, from);
+        } else {
+            self.niri.layout.start_open_animation_for_window(window);
+        }
 
         if activate {
             self.niri.layer_shell_on_demand_focus = None;
@@ -228,6 +355,57 @@ impl State {
             self.niri.queue_redraw_all();
         }
         true
+    }
+}
+
+impl State {
+    /// Native style: a GPU snapshot of the window flies into its taskbar button (or the bottom
+    /// middle of its output), drawn with its workspace, under the panel.
+    fn start_minimize_flight(&mut self, window: &Window) {
+        let Some((output, id)) = self
+            .niri
+            .layout
+            .windows()
+            .find(|(_, m)| &m.window == window)
+            .and_then(|(mon, m)| Some((mon?.output().clone(), m.id().get())))
+        else {
+            return;
+        };
+        let to = target(id, &output.name());
+        self.store_unmap_snapshot(window, Some(&output));
+        self.backend.with_primary_renderer(|renderer| {
+            self.niri
+                .layout
+                .start_minimize_animation_for_window(renderer, window, to);
+        });
+    }
+
+    /// Native style: the minimized window keeps drawing now and then for `AWAKE`, then it is
+    /// Suspended (unless it was brought back or minimized again meanwhile).
+    fn keep_minimized_awake(&mut self, window: &Window) {
+        let until = crate::utils::get_monotonic_time() + AWAKE;
+        let mut id = None;
+        self.niri.layout.with_windows_mut(|mapped, _| {
+            if &mapped.window == window {
+                mapped.set_awake_until(Some(until));
+                id = Some(mapped.id().get());
+            }
+        });
+        let Some(id) = id else {
+            return;
+        };
+        self.niri
+            .event_loop
+            .insert_source(Timer::from_duration(AWAKE), move |_, _, state| {
+                let now = crate::utils::get_monotonic_time();
+                state.niri.layout.with_windows_mut(|mapped, _| {
+                    if mapped.id().get() == id && mapped.awake_ends(now) {
+                        mapped.send_pending_configure();
+                    }
+                });
+                TimeoutAction::Drop
+            })
+            .unwrap();
     }
 }
 
@@ -353,5 +531,47 @@ impl State {
             .unwrap()
             .is_some_and(|at| at.elapsed() < AFTER_COPY);
         !(focused && just_copied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: f64, y: f64, w: f64, h: f64) -> Rectangle<f64, Logical> {
+        Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+    }
+
+    #[test]
+    fn the_flight_keeps_the_shape_and_ends_in_the_button() {
+        // 400×200 into a 48×40 button: 48×24 in its middle
+        let end = fit(Size::from((400., 200.)), r(900., 1040., 48., 40.));
+        assert_eq!(end, r(900., 1048., 48., 24.));
+        let start = r(100., 100., 400., 200.);
+        assert_eq!(lerp(start, end, 0.), start);
+        assert_eq!(lerp(start, end, 1.), end);
+        assert_eq!(lerp(start, end, 0.5), r(500., 574., 224., 112.));
+        assert_eq!(flight_alpha(0.), 1.);
+        assert_eq!(flight_alpha(1.), 0.);
+
+        let home = bottom_middle(Size::from((1920., 1080.)));
+        assert_eq!(home, r(936., 1032., 48., 48.));
+    }
+
+    #[test]
+    fn targets_are_by_window_and_output() {
+        set_targets(vec![MinimizeTarget {
+            window_id: 7,
+            output: String::from("DP-1"),
+            x: 10,
+            y: 1040,
+            width: 48,
+            height: 40,
+        }]);
+        assert_eq!(target(7, "DP-1"), Some(r(10., 1040., 48., 40.)));
+        assert_eq!(target(7, "HDMI-A-1"), None);
+        assert_eq!(target(8, "DP-1"), None);
+        set_targets(Vec::new());
+        assert_eq!(target(7, "DP-1"), None);
     }
 }

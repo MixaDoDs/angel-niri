@@ -4688,7 +4688,10 @@ impl<W: LayoutElement> Layout<W> {
                 data.velocity
                     .add(self.clock.now(), data.pointer_pos_within_output);
 
-                if let Some((tile_pos, zoom)) = tile_pos {
+                // angel-niri (stacking.rs): stacking, the window is under the pointer at once, no
+                // spring catching up with it (only snapping and letting go animate).
+                let catch_up = !(crate::stacking::on() && is_floating);
+                if let Some((tile_pos, zoom)) = tile_pos.filter(|_| catch_up) {
                     let new_tile_pos = data.tile_render_location(zoom);
                     data.tile
                         .animate_move_from((tile_pos - new_tile_pos).downscale(zoom));
@@ -4805,21 +4808,22 @@ impl<W: LayoutElement> Layout<W> {
                     })
                     .flatten();
 
-                // angel-niri (magnet.rs): a floating window's edge near the screen's clings to it
+                // angel-niri (magnet.rs): a floating window's edge near the screen's clings to it;
+                // not in Desktop 10, where it goes exactly where it is dragged (the owner's call,
+                // 10.12)
                 move_.magnet = Point::from((0., 0.));
-                if move_.is_floating && !self.overview_open && move_.snap.is_none() {
+                if move_.is_floating
+                    && !self.overview_open
+                    && move_.snap.is_none()
+                    && !crate::stacking_title::desktop10()
+                {
                     if let Some(mon) = self.monitor_for_output(&move_.output) {
-                        let gaps = if crate::stacking_title::desktop10() {
-                            0.
-                        } else {
-                            self.options.layout.gaps
-                        };
                         // where it lands if let go now (as interactive_move_end reckons)
                         let pos = move_.tile_render_location(1.) - move_.tile.wobble_offset();
                         move_.magnet = crate::magnet::pull(
                             Rectangle::new(pos, move_.tile.tile_size()),
                             mon.working_area(),
-                            gaps,
+                            self.options.layout.gaps,
                         );
                     }
                 }
@@ -5126,6 +5130,14 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// angel-niri: the window being dragged, once it moves.
+    pub fn interactive_moving_window(&self) -> Option<&W> {
+        self.interactive_move
+            .as_ref()
+            .and_then(|x| x.moving())
+            .map(|move_| move_.tile.window())
+    }
+
     pub fn interactive_move_is_moving_above_output(&self, output: &Output) -> bool {
         let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move else {
             return false;
@@ -5428,6 +5440,64 @@ impl<W: LayoutElement> Layout<W> {
         for ws in self.workspaces_mut() {
             if ws.start_open_animation(window) {
                 return;
+            }
+        }
+    }
+
+    /// angel-niri (minimize.rs, native style): the window's unmap snapshot flies into `to` (its
+    /// taskbar button, logical within its output; `None`: the middle of the output's bottom
+    /// edge). Call before taking it out of the layout.
+    pub fn start_minimize_animation_for_window(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        window: &W::Id,
+        to: Option<Rectangle<f64, Logical>>,
+    ) {
+        // dragged: no flight, and no snapshot left behind for its close animation
+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            if move_.tile.window().id() == window {
+                move_.tile.take_unmap_snapshot();
+                return;
+            }
+        }
+        let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set else {
+            return;
+        };
+        for mon in monitors {
+            let view = output_size(mon.output());
+            for (ws, geo) in mon.workspaces_with_render_geo_mut(false) {
+                if ws.has_window(window) {
+                    let to = to.unwrap_or_else(|| crate::minimize::bottom_middle(view));
+                    let to = Rectangle::new(to.loc - geo.loc, to.size);
+                    ws.start_minimize_animation_for_window(renderer, window, to);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// angel-niri (minimize.rs, native style): the window, back in the layout, grows out of
+    /// `from` (its taskbar button, logical within its output; `None`: the middle of the output's
+    /// bottom edge) into its place.
+    pub fn start_restore_animation_for_window(
+        &mut self,
+        window: &W::Id,
+        from: Option<Rectangle<f64, Logical>>,
+    ) {
+        let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set else {
+            return;
+        };
+        for mon in monitors {
+            let view = output_size(mon.output());
+            for (ws, geo) in mon.workspaces_with_render_geo_mut(false) {
+                if ws.has_window(window) {
+                    let from = from.unwrap_or_else(|| crate::minimize::bottom_middle(view));
+                    let from = Rectangle::new(from.loc - geo.loc, from.size);
+                    if let Some(tile) = ws.tiles_mut().find(|t| t.window().id() == window) {
+                        tile.start_restore_animation(from);
+                    }
+                    return;
+                }
             }
         }
     }

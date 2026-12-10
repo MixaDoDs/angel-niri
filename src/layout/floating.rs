@@ -998,6 +998,33 @@ impl<W: LayoutElement> FloatingSpace<W> {
         }
     }
 
+    /// angel-niri (minimize.rs): a minimized window's snapshot flies into `to`, drawn with the
+    /// closing windows.
+    pub fn start_minimize_animation_for_tile(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        snapshot: TileRenderSnapshot,
+        tile_size: Size<f64, Logical>,
+        tile_pos: Point<f64, Logical>,
+        to: Rectangle<f64, Logical>,
+    ) {
+        let anim = crate::minimize::flight(self.clock.clone());
+        let scale = Scale::from(self.scale);
+        let res = ClosingWindow::new(
+            renderer,
+            snapshot,
+            scale,
+            tile_size,
+            tile_pos,
+            TransactionBlocker::completed(),
+            anim,
+        );
+        match res {
+            Ok(closing) => self.closing_windows.push(closing.flying_to(to)),
+            Err(err) => warn!("error creating a minimize animation: {err:?}"),
+        }
+    }
+
     pub fn toggle_window_width(&mut self, id: Option<&W::Id>, forwards: bool) {
         let Some(id) = id.or(self.active_window_id.as_ref()).cloned() else {
             return;

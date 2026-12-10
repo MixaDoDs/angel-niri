@@ -1528,3 +1528,336 @@ fn background_apps_ipc_replaces_allowlist() {
         .do_action(action.into(), false, InputTime::now());
     assert!(f.niri().background_apps.is_empty());
 }
+
+fn ipc_action(f: &mut Fixture, action: serde_json::Value) {
+    use smithay::backend::input::InputTime;
+
+    let action: niri_ipc::Action = serde_json::from_value(action).unwrap();
+    f.niri_state()
+        .do_action(action.into(), false, InputTime::now());
+}
+
+fn suspended(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> bool {
+    use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+
+    f.client(id)
+        .window(surface)
+        .pending_configure
+        .states
+        .contains(&State::Suspended)
+}
+
+// native minimize (Desktop 10): the window leaves at once with no word to the shell, keeps
+// drawing now and then, and comes back growing out of its button (not opening) into the same
+// place and size; maximized, it is still maximized and still knows its size to go back to
+#[test]
+fn stacking_native_minimize_keeps_the_place_and_size() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    ipc_action(
+        &mut f,
+        serde_json::json!({"SetMinimizeStyle": {"native": true}}),
+    );
+    let (win, surface) = open_surface(&mut f, id, 300, 200);
+    let wid = f
+        .niri()
+        .layout
+        .windows()
+        .find(|(_, m)| m.window == win)
+        .unwrap()
+        .1
+        .id()
+        .get();
+    ipc_action(
+        &mut f,
+        serde_json::json!({"SetMinimizeTargets": {"targets": [
+            {"window_id": wid, "output": "headless-1", "x": 900, "y": 1040, "width": 48, "height": 40}
+        ]}}),
+    );
+    assert!(crate::minimize::target(wid, "headless-1").is_some());
+    f.niri_complete_animations();
+    let place = |f: &mut Fixture| {
+        let ws = f.niri().layout.active_workspace().unwrap();
+        let (tile, pos) = ws.floating().tiles_with_offsets().next().unwrap();
+        (
+            pos,
+            tile.tile_size(),
+            ws.floating().snap(&tile.window().window),
+        )
+    };
+    let before = place(&mut f);
+
+    f.niri_state().request_minimize(&win);
+    assert!(f.niri().layout.is_minimized(&win), "waited for the shell");
+    assert!(f.niri().minimize_pending.is_empty());
+    f.double_roundtrip(id);
+    assert!(!suspended(&mut f, id, &surface), "suspended right away");
+    assert_eq!(
+        f.niri().send_throttle_frame_callbacks(),
+        crate::minimize::AWAKE_FPS
+    );
+
+    assert!(f.niri_state().unminimize_window(&win, true, None));
+    f.double_roundtrip(id);
+    let ws = f.niri().layout.active_workspace().unwrap();
+    let tile = ws.floating().tiles().next().unwrap();
+    assert_eq!(tile.is_restoring(), (true, false), "not out of its button");
+    assert_eq!(place(&mut f), before);
+    f.niri_complete_animations();
+    assert_eq!(place(&mut f), before);
+    assert_eq!(f.niri().send_throttle_frame_callbacks(), 0.);
+
+    // maximized
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(1920, 1080);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert_eq!(place(&mut f).2, Some(crate::stacking::Snap::Maximized));
+    f.niri_state().request_minimize(&win);
+    f.double_roundtrip(id);
+    assert!(f.niri_state().unminimize_window(&win, true, None));
+    f.double_roundtrip(id);
+    assert_eq!(place(&mut f).2, Some(crate::stacking::Snap::Maximized));
+    let _ = f.client(id).window(&surface).format_recent_configures();
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+    let configures = f.client(id).window(&surface).format_recent_configures();
+    assert!(configures.contains("size: 300 × 200"), "{configures}");
+    let window = f.client(id).window(&surface);
+    window.set_size(300, 200);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+    assert_eq!(place(&mut f), before);
+}
+
+// native minimize: once its time awake is over, the minimized window is Suspended
+#[test]
+fn stacking_native_minimize_suspends_after_a_while() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    crate::minimize::set_native(true);
+    let (win, surface) = open_surface(&mut f, id, 300, 200);
+
+    f.niri_state().minimize_window(&win);
+    f.double_roundtrip(id);
+    assert!(!suspended(&mut f, id, &surface));
+
+    // not yet
+    let now = crate::utils::get_monotonic_time();
+    f.niri().layout.with_windows_mut(|mapped, _| {
+        assert!(!mapped.awake_ends(now));
+    });
+    // over
+    f.niri().layout.with_windows_mut(|mapped, _| {
+        if mapped.awake_ends(now + crate::minimize::AWAKE) {
+            mapped.send_pending_configure();
+        }
+    });
+    f.double_roundtrip(id);
+    assert!(suspended(&mut f, id, &surface), "never suspended");
+    assert_eq!(f.niri().send_throttle_frame_callbacks(), 0.);
+
+    // back: no longer suspended, from the start of its way out
+    assert!(f.niri_state().unminimize_window(&win, true, None));
+    f.double_roundtrip(id);
+    assert!(!suspended(&mut f, id, &surface));
+}
+
+// stacking, a drag starts after 4 px (8 in the columns) and the window is under the pointer at
+// once, no spring catching up
+#[test]
+fn stacking_drag_starts_at_4_px_and_follows_at_once() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    assert_eq!(crate::input::move_grab::start_distance(), 8.);
+    set_stacking(&mut f, id, true);
+    crate::stacking_title::set_style("desktop10-dark");
+    assert_eq!(crate::input::move_grab::start_distance(), 4.);
+
+    let (a, _) = open_surface(&mut f, id, 300, 200);
+    f.niri_complete_animations();
+    let output = f.niri_output(1);
+    let p0 = {
+        let ws = f.niri().layout.active_workspace().unwrap();
+        ws.floating().tiles_with_offsets().next().unwrap().1
+    };
+    let start = p0 + Point::from((150., 100.));
+    let layout = &mut f.niri().layout;
+    assert!(layout.interactive_move_begin(a.clone(), &output, start));
+    layout.interactive_move_update(
+        &a,
+        Point::from((4., 0.)),
+        output.clone(),
+        start + Point::from((4., 0.)),
+    );
+    let mut at = None;
+    layout.with_windows(|mapped, _, _, layout| {
+        if mapped.window == a {
+            at = layout.tile_pos_in_workspace_view;
+        }
+    });
+    assert_eq!(at, Some((p0.x + 4., p0.y)), "lagged behind the pointer");
+    layout.interactive_move_end(&a);
+}
+
+// Desktop 10 has no magnetic edges: let go 10 px from the edge, a window stays there; the other
+// looks still pull it to the gap
+#[test]
+fn stacking_desktop10_has_no_magnet() {
+    for (style, want) in [("desktop10-dark", 10.), ("mac", 16.)] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        set_stacking(&mut f, id, true);
+        crate::stacking_title::set_style(style);
+        let (a, _) = open_surface(&mut f, id, 300, 200);
+        f.niri_complete_animations();
+        let output = f.niri_output(1);
+        let pos = |f: &mut Fixture| {
+            let ws = f.niri().layout.active_workspace().unwrap();
+            ws.floating().tiles_with_offsets().next().unwrap().1
+        };
+        let p0 = pos(&mut f);
+        let start = p0 + Point::from((150., 100.));
+        let to = Point::from((10. + 150., start.y + 300.));
+        let layout = &mut f.niri().layout;
+        layout.interactive_move_begin(a.clone(), &output, start);
+        layout.interactive_move_update(&a, to - start, output.clone(), to);
+        layout.interactive_move_update(&a, Point::from((0., 0.)), output.clone(), to);
+        layout.interactive_move_end(&a);
+        f.double_roundtrip(id);
+        f.niri_complete_animations();
+        assert_eq!(pos(&mut f).x, want, "{style}");
+    }
+}
+
+// the dragged window's place goes to the event stream once a frame, not on every pointer event
+#[test]
+fn stacking_drag_tells_the_stream_once_a_frame() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    set_stacking(&mut f, id, true);
+    crate::stacking_title::set_style("desktop10-dark");
+    let (a, _) = open_surface(&mut f, id, 300, 200);
+    f.niri_complete_animations();
+    let wid = f
+        .niri()
+        .layout
+        .windows()
+        .find(|(_, m)| m.window == a)
+        .unwrap()
+        .1
+        .id()
+        .get();
+    f.niri_state().ipc_refresh_layout();
+    let sent = |f: &mut Fixture| {
+        let server = f.niri().ipc_server.as_ref().unwrap();
+        server
+            .sent_window_layout(wid)
+            .unwrap()
+            .tile_pos_in_workspace_view
+    };
+    let output = f.niri_output(1);
+    let p0 = {
+        let ws = f.niri().layout.active_workspace().unwrap();
+        ws.floating().tiles_with_offsets().next().unwrap().1
+    };
+    let start = p0 + Point::from((150., 100.));
+    let drag = |f: &mut Fixture, dx: f64| {
+        let to = start + Point::from((dx, 0.));
+        f.niri()
+            .layout
+            .interactive_move_update(&a, Point::from((5., 0.)), output.clone(), to);
+        f.niri_state().ipc_refresh_layout();
+    };
+    assert!(f
+        .niri()
+        .layout
+        .interactive_move_begin(a.clone(), &output, start));
+    drag(&mut f, 5.);
+    assert_eq!(sent(&mut f), Some((p0.x + 5., p0.y)));
+    // many pointer events, no frame: nothing new on the stream
+    drag(&mut f, 10.);
+    drag(&mut f, 15.);
+    assert_eq!(sent(&mut f), Some((p0.x + 5., p0.y)));
+
+    // a frame of its output: the latest place goes, once
+    f.niri().queue_redraw_all();
+    f.state.server.dispatch();
+    f.niri_state().ipc_refresh_layout();
+    assert_eq!(sent(&mut f), Some((p0.x + 15., p0.y)));
+    drag(&mut f, 20.);
+    assert_eq!(sent(&mut f), Some((p0.x + 15., p0.y)));
+    f.niri().layout.interactive_move_end(&a);
+}
+
+// kitty (and the other bare apps) gets its title bar before it is first shown, whichever comes
+// first, its app id or its decoration request: it does not grow one as it opens
+#[test]
+fn stacking_bare_app_is_titled_from_its_first_frame() {
+    for app_id_first in [true, false] {
+        // (with prefer-no-csd the decoration global is there)
+        let config = niri_config::Config {
+            prefer_no_csd: true,
+            ..Default::default()
+        };
+        let mut f = Fixture::with_config(config);
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        set_stacking(&mut f, id, true);
+        let manager = f.client(id).state.decoration_manager.clone().unwrap();
+        let client = f.client(id).create_window();
+        if app_id_first {
+            client.set_app_id("kitty");
+        }
+        let decoration = manager.get_toplevel_decoration(&client.xdg_toplevel, &client.qh, ());
+        decoration.set_mode(Mode::ClientSide);
+        if !app_id_first {
+            client.set_app_id("kitty");
+        }
+        let surface = client.surface.clone();
+        client.commit();
+        f.roundtrip(id);
+        let client = f.client(id).window(&surface);
+        client.attach_new_buffer();
+        client.set_size(600, 400);
+        client.ack_last_and_commit();
+        f.double_roundtrip(id);
+
+        let ws = f.niri().layout.active_workspace().unwrap();
+        let tile = ws.floating().tiles().next().expect("not mapped");
+        assert!(tile.is_titled(), "app id first: {app_id_first}");
+    }
+}
+
+// the shell's requests, exactly as it sends them (the contract with the shell, 10.12)
+#[test]
+fn minimize_style_requests_parse_as_the_shell_sends_them() {
+    use niri_ipc::{Action, Request};
+
+    let parse = |s: &str| serde_json::from_str::<Request>(s).unwrap();
+    assert!(matches!(
+        parse(r#"{"Action":{"SetMinimizeStyle":{"native":true}}}"#),
+        Request::Action(Action::SetMinimizeStyle { native: true })
+    ));
+    let Request::Action(Action::SetMinimizeTargets { targets }) = parse(
+        r#"{"Action":{"SetMinimizeTargets":{"targets":[{"window_id":3,"output":"DP-1","x":600,"y":1040,"width":48,"height":40}]}}}"#,
+    ) else {
+        panic!("not SetMinimizeTargets");
+    };
+    assert_eq!(targets.len(), 1);
+    assert_eq!((targets[0].window_id, targets[0].width), (3, 48));
+    assert!(matches!(
+        parse(r#"{"Action":{"TitleIconReady":{"app_id":"kitty"}}}"#),
+        Request::Action(Action::TitleIconReady { app_id }) if app_id == "kitty"
+    ));
+}

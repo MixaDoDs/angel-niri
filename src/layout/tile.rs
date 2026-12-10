@@ -157,6 +157,10 @@ pub struct Tile<W: LayoutElement> {
     ghost: Option<(f64, Option<Animation>)>,
     /// angel-niri (desk_throw.rs): thrown onto desk 1 or back off it as stacking starts or ends.
     fly: Option<crate::desk_throw::Fly>,
+    /// angel-niri (minimize.rs): brought back from the taskbar, growing out of its button (in
+    /// the space of its render location), and drawn offscreen for that.
+    restore: Option<(Animation, Rectangle<f64, Logical>)>,
+    restore_offscreen: OffscreenBuffer,
     /// angel-niri (desk_throw.rs): crushed by a hit for real: the window's own size to go back
     /// to, the size last asked for.
     desk_squash: Option<(Size<i32, Logical>, Size<i32, Logical>)>,
@@ -299,6 +303,8 @@ impl<W: LayoutElement> Tile<W> {
             desk_peek: None,
             ghost: None,
             fly: None,
+            restore: None,
+            restore_offscreen: OffscreenBuffer::default(),
             desk_squash: None,
             shade_seen: false,
             unmap_snapshot: None,
@@ -561,6 +567,13 @@ impl<W: LayoutElement> Tile<W> {
                 self.open_animation = None;
             }
         }
+        if self
+            .restore
+            .as_ref()
+            .is_some_and(|(anim, _)| anim.is_done())
+        {
+            self.restore = None;
+        }
 
         if let Some(resize) = &mut self.resize_animation {
             if resize.anim.is_done() {
@@ -604,6 +617,7 @@ impl<W: LayoutElement> Tile<W> {
 
     pub fn are_transitions_ongoing(&self) -> bool {
         self.open_animation.is_some()
+            || self.restore.is_some()
             || self.resize_animation.is_some()
             || self.move_x_animation.is_some()
             || self.move_y_animation.is_some()
@@ -701,6 +715,7 @@ impl<W: LayoutElement> Tile<W> {
             || self.wobble.is_some()
             || self.fly.is_some()
             || self.open_animation.is_some()
+            || self.restore.is_some()
         {
             return None;
         }
@@ -1000,6 +1015,19 @@ impl<W: LayoutElement> Tile<W> {
             return;
         }
         self.hop_anim = Some(crate::stacking::hop_animation(self.clock.clone(), delay));
+    }
+
+    /// angel-niri (minimize.rs): brought back from the taskbar, it grows out of `from` (in the
+    /// space of its render location) into its place, alive, instead of opening.
+    pub fn start_restore_animation(&mut self, from: Rectangle<f64, Logical>) {
+        self.open_animation = None;
+        self.restore = Some((crate::minimize::flight(self.clock.clone()), from));
+    }
+
+    /// angel-niri (minimize.rs): whether it is growing out of the taskbar, and opening.
+    #[cfg(test)]
+    pub fn is_restoring(&self) -> (bool, bool) {
+        (self.restore.is_some(), self.open_animation.is_some())
     }
 
     pub fn start_open_animation(&mut self) {
@@ -2057,6 +2085,41 @@ impl<W: LayoutElement> Tile<W> {
                     Err(err) => {
                         warn!("error rendering tile to offscreen to throw it: {err:?}");
                     }
+                }
+            }
+        } else if let Some((anim, from)) = &self.restore {
+            // angel-niri (minimize.rs): out of the taskbar button, scaled around its top left
+            let mut ctx = ctx.as_gles();
+            let mut elements = Vec::new();
+            self.render_inner(
+                ctx.r(),
+                Point::new(0., 0.),
+                xray_pos,
+                focus_ring,
+                &mut |elem| elements.push(elem),
+            );
+            match self
+                .restore_offscreen
+                .render(ctx.renderer, scale, &elements)
+            {
+                Ok((elem, _sync, data)) => {
+                    let p = anim.clamped_value().clamp(0., 1.);
+                    let size = self.animated_tile_size();
+                    let start = crate::minimize::fit(size, *from);
+                    let now = crate::minimize::lerp(start, Rectangle::new(location, size), p);
+                    let s = if size.w > 0. { now.size.w / size.w } else { 1. };
+                    let alpha = crate::minimize::flight_alpha(1. - p) * tile_alpha;
+                    let offset = elem.offset();
+                    let elem = elem.with_alpha(alpha).with_offset(now.loc + offset);
+                    let origin = now.loc.to_physical_precise_round(scale);
+                    let elem = RescaleRenderElement::from_element(elem, origin, s);
+
+                    self.window().set_offscreen_data(Some(data));
+                    push(elem.into());
+                    pushed = true;
+                }
+                Err(err) => {
+                    warn!("error rendering tile to offscreen to restore it: {err:?}");
                 }
             }
         } else if let Some(open) = &self.open_animation {

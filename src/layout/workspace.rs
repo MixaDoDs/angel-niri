@@ -1889,6 +1889,25 @@ impl<W: LayoutElement> Workspace<W> {
             .start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
     }
 
+    /// angel-niri (minimize.rs): the window's unmap snapshot flies into `to` (in the
+    /// workspace's view), over the other windows; the window itself leaves right after.
+    pub fn start_minimize_animation_for_window(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        window: &W::Id,
+        to: Rectangle<f64, Logical>,
+    ) {
+        let Some((snapshot, size, pos)) = self
+            .tiles_with_render_positions_mut(true)
+            .find(|(tile, _)| tile.window().id() == window)
+            .and_then(|(tile, pos)| Some((tile.take_unmap_snapshot()?, tile.tile_size(), pos)))
+        else {
+            return;
+        };
+        self.floating
+            .start_minimize_animation_for_tile(renderer, snapshot, size, pos, to);
+    }
+
     pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
         self.scrolling.start_open_animation(id) || self.floating.start_open_animation(id)
     }

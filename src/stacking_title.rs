@@ -11,7 +11,8 @@
 //! Windows that draw their own title bars get none.
 //!
 //! The icon is the shell's: `$XDG_RUNTIME_DIR/angel-niri/title-icons/<app id>.png`, drawn eight
-//! art pixels square with nearest filtering before the title.
+//! art pixels square with nearest filtering before the title. A bar looks for it when it is first
+//! drawn and again only when the shell says it wrote it (`title-icon-ready`).
 //!
 //! Around such a window the pointer also grabs its edges to resize it, `GRAB` px outside.
 //!
@@ -24,8 +25,8 @@
 //! bar; Mac colours on a light grey bar, the title without an icon.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use niri_config::Color;
 use pangocairo::cairo::{self, ImageSurface};
@@ -64,10 +65,9 @@ pub const GRAB: f64 = 6.;
 /// How far along an edge from a corner the pointer grabs both edges.
 const CORNER: f64 = 16.;
 
-/// How often a window without an icon looks for one again.
-const ICON_RETRY: Duration = Duration::from_secs(2);
-
 thread_local! {
+    /// How many times the shell said it wrote each app's icon (`title-icon-ready`).
+    static ICON_GEN: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
     static FONT: RefCell<String> = const { RefCell::new(String::new()) };
     static MAC: Cell<bool> = const { Cell::new(false) };
     static SMOOTH: Cell<bool> = const { Cell::new(false) };
@@ -87,6 +87,15 @@ pub enum D10Buttons {
     Win11,
     /// angelOS's own: smaller glyphs, a stronger plate.
     Angel,
+}
+
+/// `title-icon-ready`: the shell wrote `app_id`'s icon; its windows' bars read it again.
+pub fn icon_ready(app_id: &str) {
+    ICON_GEN.with_borrow_mut(|gens| *gens.entry(app_id.to_owned()).or_default() += 1);
+}
+
+fn icon_gen(app_id: &str) -> u64 {
+    ICON_GEN.with_borrow(|gens| gens.get(app_id).copied().unwrap_or(0))
 }
 
 /// Whether the buttons sit on the right (`--title-buttons right`), the badges then on the left.
@@ -324,6 +333,8 @@ struct Look {
     /// the Mac look rounds the bar's top corners with it.
     radius: u32,
     icon: bool,
+    /// The app's icon as of the shell's last `title-icon-ready` for it.
+    icon_gen: u64,
     mac: bool,
     smooth: bool,
     accent: bool,
@@ -344,8 +355,9 @@ struct Look {
 pub struct TitleBar {
     look: Option<Look>,
     buffer: Option<TextureBuffer<GlesTexture>>,
-    /// When it last looked for an icon and found none.
-    no_icon_since: Option<Instant>,
+    /// The app it last looked for an icon of, as of which `title-icon-ready`, and whether
+    /// there was one.
+    icon_seen: Option<(String, u64, bool)>,
 }
 
 impl TitleBar {
@@ -367,20 +379,15 @@ impl TitleBar {
         notch: Option<(f64, f64)>,
         radius: f32,
     ) -> Option<TextureBuffer<GlesTexture>> {
-        let icon_path = icon_path(app_id);
-        let retry = self
-            .no_icon_since
-            .is_none_or(|since| since.elapsed() >= ICON_RETRY);
-        let icon = match &self.look {
-            Some(look) if !retry => look.icon,
-            _ => icon_path.as_ref().is_some_and(|path| path.exists()),
-        };
-        self.no_icon_since = if icon {
-            None
-        } else if retry {
-            Some(Instant::now())
-        } else {
-            self.no_icon_since
+        // looked for once, and again when the shell says it is there: no file system per frame
+        let icon_gen = icon_gen(app_id);
+        let icon = match &self.icon_seen {
+            Some((id, seen, icon)) if id == app_id && *seen == icon_gen => *icon,
+            _ => {
+                let icon = icon_path(app_id).is_some_and(|path| path.exists());
+                self.icon_seen = Some((app_id.to_owned(), icon_gen, icon));
+                icon
+            }
         };
 
         let look = Look {
@@ -394,6 +401,7 @@ impl TitleBar {
             corners: crate::pixel_corners::pixel().to_bits(),
             radius: radius.to_bits(),
             icon,
+            icon_gen,
             mac: mac(),
             smooth: SMOOTH.with(Cell::get),
             accent: ACCENT_TITLE.with(Cell::get),
@@ -408,7 +416,8 @@ impl TitleBar {
             notch: notch.map(|(x0, x1)| ((x0 * scale).round() as i32, (x1 * scale).round() as i32)),
         };
         if self.look.as_ref() != Some(&look) {
-            self.buffer = draw(renderer, &look, scale, color, icon_path.filter(|_| icon))
+            let icon_path = icon.then(|| icon_path(app_id)).flatten();
+            self.buffer = draw(renderer, &look, scale, color, icon_path)
                 .map_err(|err| warn!("error drawing a title bar: {err:?}"))
                 .ok();
             self.look = Some(look);

@@ -304,6 +304,12 @@ pub enum Action {
     #[knuffel(skip)]
     SetMinimizeOnCopy(bool),
     #[knuffel(skip)]
+    SetMinimizeStyle(bool),
+    #[knuffel(skip)]
+    SetMinimizeTargets(Vec<niri_ipc::MinimizeTarget>),
+    #[knuffel(skip)]
+    TitleIconReady(String),
+    #[knuffel(skip)]
     SetDeskZero(bool),
     #[knuffel(skip)]
     SetDeskThrow(bool, u8),
@@ -748,6 +754,9 @@ impl From<niri_ipc::Action> for Action {
             ),
             niri_ipc::Action::SetMinimizeFade { on } => Self::SetMinimizeFade(on),
             niri_ipc::Action::SetMinimizeOnCopy { on } => Self::SetMinimizeOnCopy(on),
+            niri_ipc::Action::SetMinimizeStyle { native } => Self::SetMinimizeStyle(native),
+            niri_ipc::Action::SetMinimizeTargets { targets } => Self::SetMinimizeTargets(targets),
+            niri_ipc::Action::TitleIconReady { app_id } => Self::TitleIconReady(app_id),
             niri_ipc::Action::SetDeskZero { on } => Self::SetDeskZero(on),
             niri_ipc::Action::SetDeskThrow { on, strength } => Self::SetDeskThrow(on, strength),
             niri_ipc::Action::SnapshotWindow { id, path } => Self::SnapshotWindow(id, path),

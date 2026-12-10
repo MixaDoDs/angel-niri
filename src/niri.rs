@@ -268,6 +268,9 @@ pub struct Niri {
 
     /// angel-niri: windows asked to minimize, waiting for the shell to take them (minimize.rs).
     pub minimize_pending: HashSet<u64>,
+    /// angel-niri (ipc/server.rs): whether the dragged window's output drew a frame since its
+    /// place last went to the event stream; it goes once a frame, not on every pointer event.
+    pub ipc_move_frame_due: Cell<bool>,
     /// angel-niri: exact app ids allowed to keep drawing while hidden.
     pub background_apps: HashSet<String>,
 
@@ -2994,6 +2997,7 @@ impl Niri {
             output_state: HashMap::new(),
             unmapped_windows: HashMap::new(),
             minimize_pending: HashSet::new(),
+            ipc_move_frame_due: Cell::new(true),
             background_apps: HashSet::new(),
             background_fps: None,
             background_keep: None,
@@ -5734,6 +5738,11 @@ impl Niri {
 
             // Render.
             res = backend.render(self, output, target_presentation_time);
+
+            // angel-niri (ipc/server.rs): the dragged window's new place may go out now
+            if self.layout.interactive_move_is_moving_above_output(output) {
+                self.ipc_move_frame_due.set(true);
+            }
         } else {
             // Keep estimated VBlank timer from queueing unnecessary redraws during animations.
             let state = self.output_state.get_mut(output).unwrap();

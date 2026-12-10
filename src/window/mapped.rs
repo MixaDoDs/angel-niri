@@ -102,6 +102,9 @@ pub struct Mapped {
     is_minimized: bool,
     /// angel-niri: selected in the shell to keep drawing while hidden.
     keep_running: bool,
+    /// angel-niri (minimize.rs, native style): minimized, it still draws now and then until
+    /// then (monotonic time), before it is Suspended.
+    awake_until: Option<Duration>,
     /// angel-niri: nobody sees it now (another workspace shown, out of the view, under a
     /// fullscreen window): Suspended like a minimized one, unless it is being cast.
     is_hidden: bool,
@@ -329,6 +332,7 @@ impl Mapped {
             is_floating: false,
             is_minimized: false,
             keep_running: false,
+            awake_until: None,
             is_hidden: false,
             behind_scene: false,
             render_behind_scene: false,
@@ -490,18 +494,40 @@ impl Mapped {
     }
 
     pub fn offscreen_fps(&self) -> f64 {
+        let awake = if self.is_minimized && self.awake_until.is_some() {
+            crate::minimize::AWAKE_FPS
+        } else {
+            0.
+        };
         self.rules()
             .offscreen_fps
             .max(if self.keep_running { 30. } else { 0. })
+            .max(awake)
+    }
+
+    /// angel-niri (minimize.rs): minimized, it keeps drawing until `until` (set before it is
+    /// minimized); `None`: Suspended as soon as it is.
+    pub fn set_awake_until(&mut self, until: Option<Duration>) {
+        self.awake_until = until;
+        self.update_toplevel_suspension();
+    }
+
+    /// angel-niri (minimize.rs): its time awake is over at `now`: Suspended from now on, if it is
+    /// still minimized. Returns whether that changed anything (a configure to send).
+    pub fn awake_ends(&mut self, now: Duration) -> bool {
+        if !self.awake_until.is_some_and(|until| until <= now) {
+            return false;
+        }
+        self.awake_until = None;
+        self.update_toplevel_suspension();
+        self.is_minimized
     }
 
     fn update_toplevel_suspension(&self) {
+        let minimized = self.is_minimized && self.awake_until.is_none();
         self.toplevel().with_pending_state(|state| {
             // satellite passes it on to X11 apps as _NET_WM_STATE_HIDDEN
-            if (self.is_minimized || self.is_hidden)
-                && !self.is_window_cast_target
-                && !self.keep_running
-            {
+            if (minimized || self.is_hidden) && !self.is_window_cast_target && !self.keep_running {
                 state.states.set(xdg_toplevel::State::Suspended);
             } else {
                 state.states.unset(xdg_toplevel::State::Suspended);
@@ -1190,6 +1216,9 @@ impl LayoutElement for Mapped {
 
     fn set_minimized(&mut self, minimized: bool) {
         self.is_minimized = minimized;
+        if !minimized {
+            self.awake_until = None;
+        }
         // A minimized window may stop drawing when nobody is capturing it.
         self.update_toplevel_suspension();
     }

@@ -1308,6 +1308,17 @@ impl State {
             Action::SetMinimizeOnCopy(on) => {
                 crate::minimize::set_on_copy(on);
             }
+            Action::SetMinimizeStyle(native) => {
+                crate::minimize::set_native(native);
+            }
+            Action::SetMinimizeTargets(targets) => {
+                crate::minimize::set_targets(targets);
+            }
+            Action::TitleIconReady(app_id) => {
+                crate::stacking_title::icon_ready(&app_id);
+                // FIXME: granular
+                self.niri.queue_redraw_all();
+            }
             Action::SetDeskZero(on) => {
                 crate::desk_zero::set(on);
                 let config = self.niri.config.clone();

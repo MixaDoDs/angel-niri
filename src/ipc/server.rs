@@ -116,6 +116,13 @@ impl IpcServer {
         })
     }
 
+    /// The layout of window `id` as the event stream last told it.
+    #[cfg(test)]
+    pub fn sent_window_layout(&self, id: u64) -> Option<WindowLayout> {
+        let state = self.event_stream_state.borrow();
+        state.windows.windows.get(&id).map(|win| win.layout.clone())
+    }
+
     /// angel-niri: whether any client listens on the event stream.
     pub fn has_event_streams(&self) -> bool {
         !self.event_streams.borrow().is_empty()
@@ -769,6 +776,13 @@ impl State {
 
         let mut batch_change_layouts: Vec<(u64, WindowLayout)> = Vec::new();
 
+        // angel-niri: the dragged window's place (layout/mod.rs with_windows()) changes on every
+        // pointer event; it goes once its output drew a frame, so a shell following it (the
+        // island's ear) is not flooded off the stream.
+        let moving_id = layout.interactive_moving_window().map(|w| w.id().get());
+        let move_due = self.niri.ipc_move_frame_due.get();
+        let mut move_sent = false;
+
         // Check for window changes.
         let mut seen = HashSet::new();
         let mut focused_id = None;
@@ -805,11 +819,17 @@ impl State {
             if changed {
                 let window = make_ipc_window(mapped, ws_id, window_layout);
                 events.push(Event::WindowOpenedOrChanged { window });
+                move_sent |= Some(id) == moving_id;
                 return;
             }
 
             if ipc_win.layout != window_layout {
-                batch_change_layouts.push((id, window_layout));
+                if Some(id) != moving_id {
+                    batch_change_layouts.push((id, window_layout));
+                } else if move_due {
+                    batch_change_layouts.push((id, window_layout));
+                    move_sent = true;
+                }
             }
 
             if mapped.is_focused() && !ipc_win.is_focused {
@@ -839,6 +859,11 @@ impl State {
             events.push(Event::WindowLayoutsChanged {
                 changes: batch_change_layouts,
             });
+        }
+        if move_sent {
+            self.niri.ipc_move_frame_due.set(false);
+        } else if moving_id.is_none() {
+            self.niri.ipc_move_frame_due.set(true);
         }
 
         // Check for closed windows.

@@ -1042,14 +1042,11 @@ impl XdgDecorationHandler for State {
         // The bug has been fixed, but there's a ton of apps which will use the buggy version for a
         // long while...
         //
-        // angel-niri (stacking.rs): while stacking, a mapped window of an app that would sit bare
-        // gets server side anyway; the wish is kept for when stacking ends.
+        // angel-niri (stacking.rs): while stacking, a window of an app that would sit bare gets
+        // server side anyway, from its first configure (none of them is SDL2), so it does not
+        // grow a title bar while it opens; the wish is kept for when stacking ends.
         crate::stacking::remember_decoration(&toplevel, mode);
-        let surface = toplevel.wl_surface();
-        let mode = if crate::stacking::on()
-            && crate::stacking::forces_title(&toplevel)
-            && self.niri.layout.find_window_and_output(surface).is_some()
-        {
+        let mode = if crate::stacking::on() && crate::stacking::forces_title(&toplevel) {
             zxdg_toplevel_decoration_v1::Mode::ServerSide
         } else {
             mode
@@ -1230,6 +1227,17 @@ impl State {
             .filter(|(_, parent)| !parent)
             .map(|(mon, _)| mon.output().clone());
         let mon = mon.map(|(mon, _)| mon);
+
+        // angel-niri (stacking.rs): an app that would sit bare gets its title bar before it is
+        // first shown (its app id may have come after its decoration request), so the window
+        // does not change height as it opens.
+        if crate::stacking::on() && crate::stacking::forces_title(toplevel) {
+            toplevel.with_pending_state(|state| {
+                if state.decoration_mode.is_some() {
+                    state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+                }
+            });
+        }
 
         let mut width = None;
         let mut floating_width = None;

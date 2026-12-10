@@ -58,6 +58,10 @@ pub struct ClosingWindow {
 
     /// Random seed for the shader.
     random_seed: f32,
+
+    /// angel-niri (minimize.rs): minimized, it flies into this (its taskbar button, in the same
+    /// space as `pos`) instead of closing.
+    fly_to: Option<Rectangle<f64, Logical>>,
 }
 
 niri_render_elements! {
@@ -152,7 +156,14 @@ impl ClosingWindow {
             buffer_with_blocked_out_bg_offset,
             anim_state: AnimationState::new(blocker, anim),
             random_seed: fastrand::f32(),
+            fly_to: None,
         })
+    }
+
+    /// angel-niri (minimize.rs): flies into `to`, shrinking and fading, rather than closing.
+    pub fn flying_to(mut self, to: Rectangle<f64, Logical>) -> Self {
+        self.fly_to = Some(to);
+        self
     }
 
     pub fn advance_animations(&mut self) {
@@ -221,6 +232,36 @@ impl ClosingWindow {
 
         let progress = anim.value();
         let clamped_progress = anim.clamped_value().clamp(0., 1.);
+
+        // angel-niri (minimize.rs): into the taskbar, the snapshot scaled around its top left
+        if let Some(to) = self.fly_to {
+            let from = Rectangle::new(self.pos, self.geo_size);
+            let end = crate::minimize::fit(self.geo_size, to);
+            let now = crate::minimize::lerp(from, end, clamped_progress);
+            let s = if self.geo_size.w > 0. {
+                now.size.w / self.geo_size.w
+            } else {
+                0.
+            };
+            let elem = TextureRenderElement::from_texture_buffer(
+                buffer.clone(),
+                Point::from((0., 0.)),
+                crate::minimize::flight_alpha(clamped_progress),
+                None,
+                None,
+                Kind::Unspecified,
+            );
+            let elem = PrimaryGpuTextureRenderElement(elem);
+            let origin = offset.upscale(-1.).to_physical_precise_round(scale);
+            let elem = RescaleRenderElement::from_element(elem, origin, s);
+            let location = now.loc + offset - view_rect.loc;
+            let elem = RelocateRenderElement::from_element(
+                elem,
+                location.to_physical_precise_round(scale),
+                Relocate::Relative,
+            );
+            return Some(elem.into());
+        }
 
         if Shaders::get(ctx.renderer)
             .program(ProgramType::Close)
