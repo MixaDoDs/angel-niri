@@ -2162,6 +2162,17 @@ mod tests {
                         ),
                     },
                 ),
+                window_minimize: WindowMinimizeAnim(
+                    Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 200,
+                                curve: EaseOutCubic,
+                            },
+                        ),
+                    },
+                ),
             },
             blur: Blur {
                 off: false,

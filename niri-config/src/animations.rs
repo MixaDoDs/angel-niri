@@ -24,6 +24,8 @@ pub struct Animations {
     pub screenshot_ui_open: ScreenshotUiOpenAnim,
     pub overview_open_close: OverviewOpenCloseAnim,
     pub recent_windows_close: RecentWindowsCloseAnim,
+    /// angel-niri (minimize.rs): the native flight into the taskbar and back out of it.
+    pub window_minimize: WindowMinimizeAnim,
 }
 
 impl Default for Animations {
@@ -42,6 +44,7 @@ impl Default for Animations {
             screenshot_ui_open: Default::default(),
             overview_open_close: Default::default(),
             recent_windows_close: Default::default(),
+            window_minimize: Default::default(),
         }
     }
 }
@@ -76,6 +79,8 @@ pub struct AnimationsPart {
     pub overview_open_close: Option<OverviewOpenCloseAnim>,
     #[knuffel(child)]
     pub recent_windows_close: Option<RecentWindowsCloseAnim>,
+    #[knuffel(child)]
+    pub window_minimize: Option<WindowMinimizeAnim>,
 }
 
 impl MergeWith<AnimationsPart> for Animations {
@@ -102,6 +107,7 @@ impl MergeWith<AnimationsPart> for Animations {
             screenshot_ui_open,
             overview_open_close,
             recent_windows_close,
+            window_minimize,
         );
     }
 }
@@ -351,6 +357,37 @@ impl Default for ScreenshotUiOpenAnim {
                 curve: Curve::EaseOutQuad,
             }),
         })
+    }
+}
+
+/// angel-niri (minimize.rs): `window-minimize`, the native flight into the taskbar and back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowMinimizeAnim(pub Animation);
+
+impl Default for WindowMinimizeAnim {
+    fn default() -> Self {
+        Self(Animation {
+            off: false,
+            kind: Kind::Easing(EasingParams {
+                duration_ms: 200,
+                curve: Curve::EaseOutCubic,
+            }),
+        })
+    }
+}
+
+impl<S> knuffel::Decode<S> for WindowMinimizeAnim
+where
+    S: knuffel::traits::ErrorSpan,
+{
+    fn decode_node(
+        node: &knuffel::ast::SpannedNode<S>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        let default = Self::default().0;
+        Ok(Self(Animation::decode_node(node, ctx, default, |_, _| {
+            Ok(false)
+        })?))
     }
 }
 

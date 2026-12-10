@@ -1008,7 +1008,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
         tile_pos: Point<f64, Logical>,
         to: Rectangle<f64, Logical>,
     ) {
-        let anim = crate::minimize::flight(self.clock.clone());
+        let anim = crate::minimize::flight(
+            self.clock.clone(),
+            self.options.animations.window_minimize.0,
+        );
         let scale = Scale::from(self.scale);
         let res = ClosingWindow::new(
             renderer,

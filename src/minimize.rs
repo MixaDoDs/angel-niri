@@ -43,9 +43,6 @@ use crate::window::Mapped;
 /// How long a shell gets to take a window it was told about.
 const HAND_OFF: Duration = Duration::from_millis(600);
 
-/// Native style: how long the flight into the taskbar and back out of it takes.
-pub const FLIGHT_MS: u64 = 200;
-
 /// Native style: how long a minimized window keeps drawing before it is Suspended.
 pub const AWAKE: Duration = Duration::from_secs(10);
 
@@ -122,16 +119,13 @@ pub fn lerp(
     )
 }
 
-/// Native style: the flight's curve.
-pub fn flight(clock: crate::animation::Clock) -> crate::animation::Animation {
-    crate::animation::Animation::ease(
-        clock,
-        0.,
-        1.,
-        0.,
-        FLIGHT_MS,
-        crate::animation::Curve::EaseOutCubic,
-    )
+/// Native style: the flight into the taskbar and back out of it, as `animations {
+/// window-minimize }` says (200 ms, ease-out-cubic by default).
+pub fn flight(
+    clock: crate::animation::Clock,
+    config: niri_config::Animation,
+) -> crate::animation::Animation {
+    crate::animation::Animation::new(clock, 0., 1., 0., config)
 }
 
 /// Native style: how much of the window shows `p` of the way into the taskbar (it fades towards

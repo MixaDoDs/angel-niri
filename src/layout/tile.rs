@@ -1021,7 +1021,13 @@ impl<W: LayoutElement> Tile<W> {
     /// space of its render location) into its place, alive, instead of opening.
     pub fn start_restore_animation(&mut self, from: Rectangle<f64, Logical>) {
         self.open_animation = None;
-        self.restore = Some((crate::minimize::flight(self.clock.clone()), from));
+        self.restore = Some((
+            crate::minimize::flight(
+                self.clock.clone(),
+                self.options.animations.window_minimize.0,
+            ),
+            from,
+        ));
     }
 
     /// angel-niri (minimize.rs): whether it is growing out of the taskbar, and opening.
