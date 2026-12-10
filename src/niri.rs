@@ -1234,7 +1234,12 @@ impl State {
 
         let new_active = self.niri.layout.active_output().cloned();
         if new_active != active_output {
-            if !self.maybe_warp_cursor_to_focus_centered() {
+            // angel-niri (stacking_title.rs): Desktop 10 is Windows — a window activated on
+            // another monitor (its taskbar button, Start) takes the keyboard there, the pointer
+            // stays where it was clicked
+            if crate::stacking_title::desktop10() {
+                self.maybe_warp_cursor_to_focus_centered();
+            } else if !self.maybe_warp_cursor_to_focus_centered() {
                 self.move_cursor_to_output(&new_active.unwrap());
             }
         } else {
